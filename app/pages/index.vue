@@ -36,10 +36,11 @@ registerBackHandler(() => {
 }, BACK_PRIORITY.ROOT_MODAL);
 
 onMounted(async () => {
+  const booksPromise = libraryStore.loadBooks();
+  const collectionsPromise = collectionStore.fetchCollections();
   await initAuth();
   await initSync();
-  await libraryStore.loadBooks();
-  await collectionStore.fetchCollections();
+  await Promise.all([booksPromise, collectionsPromise]);
   const authStore = useAuthStore();
   if (authStore.isAuthenticated) {
     const syncStore = useSyncStore();
@@ -80,6 +81,7 @@ const handleImported = async () => {
       </div>
 
       <BookGrid
+        :is-loading="libraryStore.isLoading"
         @select-book="handleSelectBook"
         @open-scanner="openScanner"
       />

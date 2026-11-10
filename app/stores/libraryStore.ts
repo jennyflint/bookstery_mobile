@@ -33,7 +33,7 @@ export const useLibraryStore = defineStore('library', {
   state: () => ({
     books: [] as BookRecord[],
     activeBook: null as BookRecord | null,
-    isLoading: false,
+    isLoading: true,
     searchQuery: '',
     formatFilter: 'all' as 'all' | BookFormat,
   }),

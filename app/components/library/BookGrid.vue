@@ -7,10 +7,20 @@ import type { BookFormat, BookRecord } from '../../types';
 import { useBookSort } from '../../composables/useBookSort';
 import { useAndroidBackButton, BACK_PRIORITY } from '../../composables/useAndroidBackButton';
 import BookCard from './BookCard.vue';
+import BookCardSkeleton from './BookCardSkeleton.vue';
 import BookActionMenu from './BookActionMenu.vue';
 import CollectionAssignModal from './CollectionAssignModal.vue';
 import BookDeleteConfirmModal from './BookDeleteConfirmModal.vue';
 import BookSortControl from './BookSortControl.vue';
+
+const props = withDefaults(
+  defineProps<{
+    isLoading?: boolean;
+  }>(),
+  {
+    isLoading: undefined,
+  },
+);
 
 const emit = defineEmits<{
   (e: 'select-book', book: BookRecord): void;
@@ -153,6 +163,16 @@ const pinnedBooks = computed((): BookRecord[] => {
 
 const unpinnedBooks = computed((): BookRecord[] => {
   return displayBooks.value.filter((b) => b.is_pinned !== 1);
+});
+
+const isGridLoading = computed((): boolean => {
+  if (typeof props.isLoading === 'boolean') {
+    return props.isLoading;
+  }
+  if (activeCollectionId.value === 'all') {
+    return libraryStore.isLoading;
+  }
+  return collectionStore.isLoading;
 });
 </script>
 
@@ -325,8 +345,49 @@ const unpinnedBooks = computed((): BookRecord[] => {
       />
     </div>
 
+    <!-- Loading Skeleton State -->
     <div
-      v-if="displayBooks.length > 0"
+      v-if="isGridLoading && displayBooks.length === 0"
+      data-testid="library-loading-state"
+      class="space-y-4"
+    >
+      <div class="flex items-center justify-center gap-2.5 py-4 text-zinc-500">
+        <svg
+          class="h-5 w-5 animate-spin text-indigo-600"
+          xmlns="http://www.w3.org/2000/svg"
+          fill="none"
+          viewBox="0 0 24 24"
+        >
+          <circle
+            class="opacity-25"
+            cx="12"
+            cy="12"
+            r="10"
+            stroke="currentColor"
+            stroke-width="4"
+          />
+          <path
+            class="opacity-75"
+            fill="currentColor"
+            d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z"
+          />
+        </svg>
+        <span class="text-xs font-semibold tracking-wide text-zinc-500">
+          {{ t('library.loadingBooks') }}
+        </span>
+      </div>
+
+      <div class="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
+        <BookCardSkeleton
+          v-for="index in 8"
+          :key="index"
+        />
+      </div>
+    </div>
+
+    <!-- Loaded Books Grid -->
+    <div
+      v-else-if="displayBooks.length > 0"
       class="space-y-6"
     >
       <div
@@ -396,6 +457,7 @@ const unpinnedBooks = computed((): BookRecord[] => {
 
     <div
       v-else
+      data-testid="empty-library-state"
       class="flex flex-col items-center justify-center rounded-3xl border border-dashed border-zinc-200 bg-zinc-50/50 px-4 py-16 text-center"
     >
       <div

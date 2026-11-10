@@ -56,8 +56,9 @@ describe('BookGrid Component - Deletion Confirmation Flow', () => {
     vi.clearAllMocks();
   });
 
-  const mountGrid = () => {
+  const mountGrid = (props: Record<string, unknown> = {}) => {
     return mount(BookGrid, {
+      props,
       global: {
         stubs: {
           Teleport: true,
@@ -65,6 +66,46 @@ describe('BookGrid Component - Deletion Confirmation Flow', () => {
       },
     });
   };
+
+  it('displays loading skeleton state when isLoading is true and books are empty', async () => {
+    const libraryStore = useLibraryStore();
+    libraryStore.books = [];
+    libraryStore.isLoading = true;
+
+    const wrapper = mountGrid();
+    await flushPromises();
+
+    expect(wrapper.find('[data-testid="library-loading-state"]').exists()).toBe(true);
+    expect(wrapper.findAll('[data-testid="book-card-skeleton"]').length).toBe(8);
+    expect(wrapper.find('[data-testid="empty-library-state"]').exists()).toBe(false);
+    expect(wrapper.findAll('[data-testid="book-card"]').length).toBe(0);
+  });
+
+  it('displays empty state when isLoading is false and books are empty', async () => {
+    const libraryStore = useLibraryStore();
+    libraryStore.books = [];
+    libraryStore.isLoading = false;
+
+    const wrapper = mountGrid();
+    await flushPromises();
+
+    expect(wrapper.find('[data-testid="library-loading-state"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="empty-library-state"]').exists()).toBe(true);
+    expect(wrapper.findAll('[data-testid="book-card"]').length).toBe(0);
+  });
+
+  it('displays loaded books and hides loading state when books are present', async () => {
+    const libraryStore = useLibraryStore();
+    libraryStore.books = [sampleBook1, sampleBook2];
+    libraryStore.isLoading = false;
+
+    const wrapper = mountGrid();
+    await flushPromises();
+
+    expect(wrapper.find('[data-testid="library-loading-state"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="empty-library-state"]').exists()).toBe(false);
+    expect(wrapper.findAll('[data-testid="book-card"]').length).toBe(2);
+  });
 
   it('opens confirmation modal on BookCard delete click and does not delete immediately', async () => {
     const libraryStore = useLibraryStore();

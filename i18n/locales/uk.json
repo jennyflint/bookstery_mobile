@@ -46,6 +46,7 @@
     "searchPlaceholder": "Пошук за назвою або автором...",
     "scanDevice": "Сканувати пристрій",
     "importBook": "Імпортувати книгу",
+    "loadingBooks": "Завантаження книг...",
     "emptyTitle": "Ваша бібліотека порожня",
     "emptySubtitle": "Проскануйте пристрій на наявність книг або імпортуйте формати (.pdf, .epub, .fb2, .fb2.zip, .mobi, .azw, .azw3, .kf8, .djvu, .djv).",
     "filterAll": "Усі формати",

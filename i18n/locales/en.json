@@ -46,6 +46,7 @@
     "searchPlaceholder": "Search by title or author...",
     "scanDevice": "Scan Device",
     "importBook": "Import Book",
+    "loadingBooks": "Loading books...",
     "emptyTitle": "Your library is empty",
     "emptySubtitle": "Scan your device for books or import supported formats (.pdf, .epub, .fb2, .fb2.zip, .mobi, .azw, .azw3, .kf8, .djvu, .djv).",
     "filterAll": "All Formats",

@@ -76,10 +76,11 @@ const syncRouteCollection = async (): Promise<void> => {
 };
 
 onMounted(async () => {
+  const booksPromise = libraryStore.loadBooks();
+  const collectionsPromise = collectionStore.fetchCollections();
   await initAuth();
   await initSync();
-  await libraryStore.loadBooks();
-  await collectionStore.fetchCollections();
+  await Promise.all([booksPromise, collectionsPromise]);
   await syncRouteCollection();
 });
 
@@ -147,6 +148,7 @@ const handleImported = async (): Promise<void> => {
       </div>
 
       <BookGrid
+        :is-loading="collectionStore.isLoading"
         @select-book="handleSelectBook"
         @open-scanner="openScanner"
       />
