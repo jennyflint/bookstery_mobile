@@ -302,6 +302,11 @@ Run docker
 docker run --rm   --user root   -e ANDROID_HOME=/home/circleci/android-sdk   -e ANDROID_SDK_ROOT=/home/circleci/android-sdk   -v $(pwd):/project   -w /project/android   cimg/android:2026.01   ./gradlew assembleDebug --no-daemon
 ```
 
+without regenerate sha-1
+
+```bash
+docker run --rm --user root -e ANDROID_HOME=/home/circleci/android-sdk -e ANDROID_SDK_ROOT=/home/circleci/android-sdk -v $HOME/.android/debug.keystore:/root/.android/debug.keystore:ro -v $(pwd):/project -w /project/android cimg/android:2026.01 sh -c "./gradlew assembleDebug --no-daemon; status=\$?; chown -R $(id -u):$(id -g) /project/android; exit \$status"
+```
 # Fix Storage permission
 
 ```bash
