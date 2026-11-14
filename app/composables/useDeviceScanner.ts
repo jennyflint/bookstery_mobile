@@ -1,18 +1,18 @@
-import { ref } from 'vue';
 import { Directory, Filesystem } from '@capacitor/filesystem';
-import { DeviceFileScannerService } from '../services/scanner/DeviceFileScannerService';
-import { FileHashService, computeCanonicalBookId } from '../services/scanner/FileHashService';
-import { AutoScanService } from '../services/scanner/AutoScanService';
+import { ref } from 'vue';
+import { extractMobiMetadata } from '../services/covers/CoverExtractorService';
+import { CoverGenerationQueueService } from '../services/covers/CoverGenerationQueueService';
 import { ScanDirectoryRepository } from '../services/database/ScanDirectoryRepository';
+import { SqliteService } from '../services/database/SqliteService';
 import {
   NativeReaderBridge,
   fetchBookBytes,
   isNativeReaderBridgeAvailable,
   toWebViewUrl,
 } from '../services/NativeReaderBridge';
-import { CoverGenerationQueueService } from '../services/covers/CoverGenerationQueueService';
-import { extractMobiMetadata } from '../services/covers/CoverExtractorService';
-import { SqliteService } from '../services/database/SqliteService';
+import { AutoScanService } from '../services/scanner/AutoScanService';
+import { DeviceFileScannerService } from '../services/scanner/DeviceFileScannerService';
+import { FileHashService, computeCanonicalBookId } from '../services/scanner/FileHashService';
 import { useLibraryStore } from '../stores/libraryStore';
 import type { AddBookResult, BookRecord, ImportFilesResult, ScannedFile } from '../types';
 
@@ -21,7 +21,7 @@ import type { AddBookResult, BookRecord, ImportFilesResult, ScannedFile } from '
  */
 async function blobToBase64(blob: Blob): Promise<string> {
   if (typeof FileReader !== 'undefined') {
-    return new Promise((resolve, reject) => {
+    return await new Promise((resolve, reject) => {
       const reader = new FileReader();
       reader.onloadend = () => {
         const dataUrl = reader.result as string;
@@ -460,7 +460,7 @@ export function useDeviceScanner() {
     sourcePath: string,
     fileName: string,
     candidateTitle: string,
-  ): Promise<{ status: 'imported' | 'duplicate' | 'skipped'; title?: string }> => {
+  ): Promise<{ status: 'imported' | 'duplicate' | 'skipped'; title?: string; bookId?: string }> => {
     const format = scannerService.determineFormat(fileName);
     if (!format) {
       return { status: 'skipped' };
@@ -479,7 +479,7 @@ export function useDeviceScanner() {
           await Filesystem.deleteFile({ path: copy.relativePath, directory: Directory.Data });
         } catch {}
       }
-      return { status: 'duplicate', title: existingByHash.title };
+      return { status: 'duplicate', title: existingByHash.title, bookId: existingByHash.id };
     }
 
     const now = Date.now();
@@ -508,7 +508,7 @@ export function useDeviceScanner() {
 
     const addResult = await libraryStore.addBook(bookRecord);
     if (!addResult.success) {
-      return { status: 'duplicate', title: candidateTitle };
+      return { status: 'duplicate', title: candidateTitle, bookId: addResult.book?.id };
     }
 
     void (async () => {
@@ -553,7 +553,7 @@ export function useDeviceScanner() {
       }
     })();
 
-    return { status: 'imported' };
+    return { status: 'imported', bookId: bookRecord.id };
   };
 
   const importNativeFiles = async (

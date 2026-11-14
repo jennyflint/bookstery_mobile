@@ -410,5 +410,10 @@
     "manageQuickPrompts": "Manage Quick Prompt Chips",
     "resetToDefaults": "Reset to Defaults",
     "addPrompt": "Add Prompt"
+  },
+  "openFile": {
+    "opening": "Opening book...",
+    "unsupported": "The file format of \"{name}\" is not supported.",
+    "failed": "Could not open \"{name}\"."
   }
 }

@@ -1,4 +1,6 @@
 import type { PluginListenerHandle } from '@capacitor/core';
+import type { Ref } from 'vue';
+import type { Router } from 'vue-router';
 
 export interface NativeScanDirectoryOptions {
   /** `content://` tree URI or a filesystem path (`/storage/emulated/0/...`, `file://...`). */
@@ -79,26 +81,58 @@ export interface NativeScanDownloadsOptions {
   maxDepth?: number;
 }
 
+/** File handed to the app through an Android "Open with" (ACTION_VIEW) or "Share" (ACTION_SEND) intent. */
+export interface NativeOpenFileRequest {
+  /** `content://` or `file://` URI granted by the sending app. */
+  uri: string;
+  /** Display name, with an extension restored from the MIME type when the provider omits it. */
+  name: string;
+  /** Size in bytes, or `-1` when the provider does not report it. */
+  size: number;
+  mimeType: string;
+}
+
+export interface NativeConsumeOpenFileResult {
+  /** Present only when an intent file is waiting; it is cleared once returned. */
+  file?: NativeOpenFileRequest;
+}
+
+export type OpenFileErrorKind = 'unsupported' | 'failed';
+
+export interface OpenFileError {
+  kind: OpenFileErrorKind;
+  fileName: string;
+}
+
+export interface OpenFileIntentApi {
+  /** True while an incoming file is being imported. */
+  isOpening: Ref<boolean>;
+  openFileError: Ref<OpenFileError | null>;
+  initOpenFileIntent: (router: Router) => Promise<void>;
+  dismissOpenFileError: () => void;
+}
+
 export interface NativeReaderBridgePlugin {
-  scanDirectory(options: NativeScanDirectoryOptions): Promise<NativeScanDirectoryResult>;
-  scanDownloads?(options?: NativeScanDownloadsOptions): Promise<NativeScanDirectoryResult>;
-  resolveStreamableUrl(
+  scanDirectory: (options: NativeScanDirectoryOptions) => Promise<NativeScanDirectoryResult>;
+  scanDownloads?: (options?: NativeScanDownloadsOptions) => Promise<NativeScanDirectoryResult>;
+  resolveStreamableUrl: (
     options: NativeResolveStreamableOptions,
-  ): Promise<NativeResolveStreamableResult>;
-  copyToAppStorage(options: NativeCopyToAppStorageOptions): Promise<NativeCopyToAppStorageResult>;
-  generatePdfThumbnail(options: NativePdfThumbnailOptions): Promise<NativePdfThumbnailResult>;
-  checkStoragePermission(): Promise<NativeStoragePermissionStatus>;
-  requestStoragePermission(options?: { uri?: string }): Promise<NativeStoragePermissionStatus>;
-  setVolumeInterception(options: { enabled: boolean }): Promise<{ enabled: boolean }>;
-  isInterceptionEnabled(): Promise<{ enabled: boolean }>;
-  exitApp(): Promise<void>;
-  addListener(
+  ) => Promise<NativeResolveStreamableResult>;
+  copyToAppStorage: (
+    options: NativeCopyToAppStorageOptions,
+  ) => Promise<NativeCopyToAppStorageResult>;
+  generatePdfThumbnail: (options: NativePdfThumbnailOptions) => Promise<NativePdfThumbnailResult>;
+  checkStoragePermission: () => Promise<NativeStoragePermissionStatus>;
+  requestStoragePermission: (options?: { uri?: string }) => Promise<NativeStoragePermissionStatus>;
+  setVolumeInterception: (options: { enabled: boolean }) => Promise<{ enabled: boolean }>;
+  isInterceptionEnabled: () => Promise<{ enabled: boolean }>;
+  exitApp: () => Promise<void>;
+  consumePendingOpenFile?: () => Promise<NativeConsumeOpenFileResult>;
+  addListener: ((
     eventName: 'volumeKeyPressed',
     listenerFunc: (event: NativeVolumeKeyEvent) => void,
-  ): Promise<PluginListenerHandle>;
-  addListener(
-    eventName: 'backButtonPressed',
-    listenerFunc: () => void,
-  ): Promise<PluginListenerHandle>;
-  removeAllListeners(): Promise<void>;
+  ) => Promise<PluginListenerHandle>) &
+    ((eventName: 'backButtonPressed', listenerFunc: () => void) => Promise<PluginListenerHandle>) &
+    ((eventName: 'openFileRequested', listenerFunc: () => void) => Promise<PluginListenerHandle>);
+  removeAllListeners: () => Promise<void>;
 }

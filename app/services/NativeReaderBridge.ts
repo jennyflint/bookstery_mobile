@@ -1,5 +1,5 @@
-import { Capacitor, registerPlugin } from '@capacitor/core';
 import { App } from '@capacitor/app';
+import { Capacitor, registerPlugin } from '@capacitor/core';
 import type { NativeReaderBridgePlugin } from '../types/nativeBridge';
 
 /**
@@ -38,6 +38,9 @@ export const NativeReaderBridge = registerPlugin<NativeReaderBridgePlugin>('Nati
     },
     async exitApp() {
       // In browser/dev mode, exitApp is a no-op
+    },
+    async consumePendingOpenFile() {
+      return {};
     },
     async addListener() {
       return { remove: async (): Promise<void> => {} };
