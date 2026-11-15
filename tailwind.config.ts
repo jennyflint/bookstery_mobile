@@ -33,5 +33,9 @@ export default <Partial<Config>>{
       },
     },
   },
+  future: {
+    // Apply hover styles only on devices with a real pointer, avoiding sticky hover on touch
+    hoverOnlyWhenSupported: true,
+  },
   plugins: [],
 };

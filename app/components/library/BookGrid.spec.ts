@@ -176,9 +176,13 @@ describe('BookGrid Component - Deletion Confirmation Flow', () => {
     const wrapper = mountGrid();
     await flushPromises();
 
-    // Open BookActionMenu
-    const menuBtn = wrapper.find('[data-testid="book-menu-btn"]');
-    await menuBtn.trigger('click');
+    // Open BookActionMenu via long press
+    vi.useFakeTimers();
+    await wrapper
+      .find('[data-testid="book-card"]')
+      .trigger('touchstart', { touches: [{ clientX: 10, clientY: 10 }] });
+    vi.advanceTimersByTime(600);
+    vi.useRealTimers();
     await flushPromises();
 
     const actionMenu = wrapper.find('[data-testid="book-action-menu"]');

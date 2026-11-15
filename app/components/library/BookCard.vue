@@ -85,7 +85,7 @@ const formatBadgeClass = (format: string) => {
 <template>
   <div
     data-testid="book-card"
-    class="app-card group relative flex cursor-pointer select-none flex-col justify-between rounded-2xl border border-zinc-200 bg-white p-4 shadow-sm transition-all hover:shadow-md active:scale-[0.98]"
+    class="group relative flex cursor-pointer select-none flex-col transition-transform duration-150 active:scale-[0.97]"
     @click="handleClick"
     @touchstart="onTouchStart"
     @touchmove="onTouchMove"
@@ -97,41 +97,79 @@ const formatBadgeClass = (format: string) => {
     @pointercancel="onPointerCancel"
     @contextmenu="onContextMenu"
   >
-    <div class="flex items-start justify-between gap-2">
-      <span
-        class="inline-flex items-center rounded border px-2 py-0.5 text-[11px] font-bold uppercase tracking-wider"
-        :class="formatBadgeClass(props.book.format)"
-      >
-        {{ props.book.format }}
-      </span>
+    <!-- Book object: page edges behind the cover give it a physical book look -->
+    <div class="relative mb-[2px] mr-[5px]">
+      <div
+        class="absolute inset-0 translate-x-[5px] translate-y-[2px] rounded-r-md border border-black/[0.06] bg-zinc-50"
+      ></div>
+      <div
+        class="absolute inset-0 translate-x-[2.5px] translate-y-[1px] rounded-r-md border border-black/[0.05] bg-white"
+      ></div>
 
-      <div class="flex items-center gap-0.5">
-        <button
-          type="button"
-          data-testid="book-menu-btn"
-          class="rounded-lg p-1.5 text-zinc-400 transition-all hover:bg-zinc-100 hover:text-zinc-700 active:scale-95"
-          :title="t('common.menu')"
-          @click.stop="emit('open-menu', props.book)"
+      <div
+        class="relative aspect-[2/3] w-full overflow-hidden rounded-l-[3px] rounded-r-md border border-black/15 bg-zinc-100 shadow-[0_4px_10px_-2px_rgba(0,0,0,0.25)]"
+      >
+        <img
+          :src="coverSrc"
+          :alt="props.book.title"
+          class="h-full w-full object-cover"
+          draggable="false"
+          @error="handleImageError"
+        />
+
+        <!-- Spine: soft shaded binding on the left edge -->
+        <div
+          class="pointer-events-none absolute inset-y-0 left-0 w-2.5 bg-gradient-to-r from-black/20 to-transparent"
+        ></div>
+
+        <span
+          class="absolute bottom-2.5 left-3.5 rounded-md px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider shadow-sm"
+          :class="formatBadgeClass(props.book.format)"
+        >
+          {{ props.book.format }}
+        </span>
+
+        <div
+          v-if="props.book.is_pinned === 1"
+          data-testid="pinned-badge"
+          class="absolute left-3.5 top-2 z-10 flex h-6 w-6 items-center justify-center rounded-full bg-[#E8BE54] text-[#3E5725] shadow-md"
+          :title="t('library.pinned')"
         >
           <svg
-            class="h-4 w-4"
-            fill="none"
+            class="h-3.5 w-3.5"
             viewBox="0 0 24 24"
-            stroke="currentColor"
+            fill="currentColor"
           >
-            <path
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              stroke-width="2"
-              d="M12 5v.01M12 12v.01M12 19v.01M12 6a1 1 0 110-2 1 1 0 010 2zm0 7a1 1 0 110-2 1 1 0 010 2zm0 7a1 1 0 110-2 1 1 0 010 2z"
-            />
+            <path d="M16 12V4h1V2H7v2h1v8l-2 2v2h5.2v6h1.6v-6H18v-2l-2-2z" />
           </svg>
-        </button>
+        </div>
+
+        <div class="absolute inset-x-0 bottom-0 h-1 bg-black/15">
+          <div
+            class="h-full bg-indigo-600 transition-all duration-300"
+            :style="{ width: `${Math.min(Math.max(props.book.progress_percentage, 0), 100)}%` }"
+          />
+        </div>
+      </div>
+    </div>
+
+    <div class="mt-2 px-0.5">
+      <h3 class="line-clamp-2 text-sm font-semibold leading-snug text-zinc-900">
+        {{ props.book.title }}
+      </h3>
+
+      <div class="mt-0.5 flex items-center justify-between gap-2">
+        <p class="line-clamp-1 min-w-0 text-xs text-zinc-500">
+          <span v-if="props.book.author">{{ props.book.author }} · </span>
+          <span :title="t('library.progress')"
+            >{{ Math.round(props.book.progress_percentage) }}%</span
+          >
+        </p>
 
         <button
           type="button"
           data-testid="delete-book-btn"
-          class="rounded-lg p-1.5 text-zinc-400 transition-all hover:bg-rose-50 hover:text-rose-600 active:scale-95"
+          class="-mr-1 shrink-0 rounded-full p-1.5 text-zinc-400 transition-colors active:bg-rose-50 active:text-rose-600"
           :title="t('library.deleteBook')"
           @click.stop="emit('delete', props.book.id)"
         >
@@ -144,68 +182,11 @@ const formatBadgeClass = (format: string) => {
             <path
               stroke-linecap="round"
               stroke-linejoin="round"
-              stroke-width="2"
+              stroke-width="1.75"
               d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"
             />
           </svg>
         </button>
-      </div>
-    </div>
-
-    <h3
-        class="line-clamp-2 text-base font-bold leading-tight text-zinc-900 transition-colors group-hover:text-indigo-600"
-      >
-        {{ props.book.title }}
-      </h3>
-
-    <div
-      class="relative my-3 flex h-44 w-full items-center justify-center overflow-hidden rounded-xl border border-zinc-100 bg-zinc-100 shadow-inner"
-    >
-      <div
-        v-if="props.book.is_pinned === 1"
-        data-testid="pinned-badge"
-        class="absolute right-2 top-2 z-10 flex h-6 w-6 items-center justify-center rounded-full border border-white/80 bg-[#E8BE54] text-[#3E5725] shadow-md"
-        :title="t('library.pinned')"
-      >
-        <svg
-          class="h-3.5 w-3.5"
-          viewBox="0 0 24 24"
-          fill="currentColor"
-        >
-          <path d="M16 12V4h1V2H7v2h1v8l-2 2v2h5.2v6h1.6v-6H18v-2l-2-2z" />
-        </svg>
-      </div>
-
-      
-
-      <img
-        :src="coverSrc"
-        :alt="props.book.title"
-        class="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
-        @error="handleImageError"
-      />
-    </div>
-
-    <div class="my-2">
-      <p
-        v-if="props.book.author"
-        class="mt-1 line-clamp-1 text-xs font-medium text-zinc-500"
-      >
-        {{ props.book.author }}
-      </p>
-    </div>
-
-    <div class="mt-auto space-y-2">
-      <div class="flex items-center justify-between text-xs font-semibold text-zinc-500">
-        <span>{{ t('library.progress') }}</span>
-        <span>{{ Math.round(props.book.progress_percentage) }}%</span>
-      </div>
-
-      <div class="h-1.5 w-full overflow-hidden rounded-full bg-zinc-100">
-        <div
-          class="h-1.5 rounded-full bg-indigo-600 transition-all duration-300"
-          :style="{ width: `${Math.min(Math.max(props.book.progress_percentage, 0), 100)}%` }"
-        />
       </div>
     </div>
   </div>

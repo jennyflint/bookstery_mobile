@@ -179,7 +179,7 @@ const isGridLoading = computed((): boolean => {
 <template>
   <div
     data-testid="book-grid"
-    class="space-y-6"
+    class="space-y-4"
   >
     <div
       v-if="activeCollectionId !== 'all'"
@@ -216,16 +216,16 @@ const isGridLoading = computed((): boolean => {
       </button>
     </div>
 
-    <div class="flex flex-col items-stretch justify-between gap-3 sm:flex-row sm:items-center">
+    <div class="flex items-center gap-2">
       <div class="relative flex-1">
         <input
           v-model="libraryStore.searchQuery"
           type="text"
           :placeholder="t('library.searchPlaceholder')"
-          class="w-full rounded-2xl border-none bg-zinc-100 py-3 pl-10 pr-4 text-sm text-zinc-900 shadow-inner transition-all placeholder:text-zinc-400 focus:bg-white focus:ring-2 focus:ring-indigo-600"
+          class="h-11 w-full rounded-full border-none bg-zinc-100 pl-10 pr-4 text-sm text-zinc-900 transition-all placeholder:text-zinc-400 focus:bg-white focus:ring-2 focus:ring-indigo-600"
         />
         <svg
-          class="pointer-events-none absolute left-3.5 top-3.5 h-5 w-5 text-zinc-400"
+          class="pointer-events-none absolute left-3.5 top-1/2 h-5 w-5 -translate-y-1/2 text-zinc-400"
           fill="none"
           viewBox="0 0 24 24"
           stroke="currentColor"
@@ -241,7 +241,10 @@ const isGridLoading = computed((): boolean => {
 
       <button
         type="button"
-        class="flex items-center justify-center gap-2 rounded-2xl bg-indigo-600 px-5 py-3 text-sm font-semibold text-white shadow-md transition-all hover:bg-indigo-700 active:scale-95"
+        data-testid="open-scanner-btn"
+        class="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-indigo-600 text-white shadow-sm transition-transform hover:bg-indigo-700 active:scale-90"
+        :title="t('library.scanDevice')"
+        :aria-label="t('library.scanDevice')"
         @click="emit('open-scanner')"
       >
         <svg
@@ -257,7 +260,6 @@ const isGridLoading = computed((): boolean => {
             d="M12 4v16m8-8H4"
           />
         </svg>
-        <span>{{ t('library.scanDevice') }}</span>
       </button>
     </div>
 
@@ -265,10 +267,10 @@ const isGridLoading = computed((): boolean => {
       <div class="scrollbar-none flex items-center gap-2 overflow-x-auto pb-1">
         <button
           type="button"
-          class="whitespace-nowrap rounded-xl px-4 py-2 text-xs font-semibold transition-all"
+          class="whitespace-nowrap rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors"
           :class="
             libraryStore.formatFilter === 'all'
-              ? 'bg-zinc-900 text-white shadow-sm'
+              ? 'bg-zinc-900 text-white'
               : 'bg-zinc-100 text-zinc-600 hover:bg-zinc-200'
           "
           @click="setFormat('all')"
@@ -277,10 +279,10 @@ const isGridLoading = computed((): boolean => {
         </button>
         <button
           type="button"
-          class="whitespace-nowrap rounded-xl px-4 py-2 text-xs font-semibold transition-all"
+          class="whitespace-nowrap rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors"
           :class="
             libraryStore.formatFilter === 'pdf'
-              ? 'bg-zinc-900 text-white shadow-sm'
+              ? 'bg-zinc-900 text-white'
               : 'bg-zinc-100 text-zinc-600 hover:bg-zinc-200'
           "
           @click="setFormat('pdf')"
@@ -289,10 +291,10 @@ const isGridLoading = computed((): boolean => {
         </button>
         <button
           type="button"
-          class="whitespace-nowrap rounded-xl px-4 py-2 text-xs font-semibold transition-all"
+          class="whitespace-nowrap rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors"
           :class="
             libraryStore.formatFilter === 'epub'
-              ? 'bg-zinc-900 text-white shadow-sm'
+              ? 'bg-zinc-900 text-white'
               : 'bg-zinc-100 text-zinc-600 hover:bg-zinc-200'
           "
           @click="setFormat('epub')"
@@ -301,10 +303,10 @@ const isGridLoading = computed((): boolean => {
         </button>
         <button
           type="button"
-          class="whitespace-nowrap rounded-xl px-4 py-2 text-xs font-semibold transition-all"
+          class="whitespace-nowrap rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors"
           :class="
             libraryStore.formatFilter === 'fb2'
-              ? 'bg-zinc-900 text-white shadow-sm'
+              ? 'bg-zinc-900 text-white'
               : 'bg-zinc-100 text-zinc-600 hover:bg-zinc-200'
           "
           @click="setFormat('fb2')"
@@ -313,10 +315,10 @@ const isGridLoading = computed((): boolean => {
         </button>
         <button
           type="button"
-          class="whitespace-nowrap rounded-xl px-4 py-2 text-xs font-semibold transition-all"
+          class="whitespace-nowrap rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors"
           :class="
             libraryStore.formatFilter === 'mobi'
-              ? 'bg-zinc-900 text-white shadow-sm'
+              ? 'bg-zinc-900 text-white'
               : 'bg-zinc-100 text-zinc-600 hover:bg-zinc-200'
           "
           @click="setFormat('mobi')"
@@ -325,10 +327,10 @@ const isGridLoading = computed((): boolean => {
         </button>
         <button
           type="button"
-          class="whitespace-nowrap rounded-xl px-4 py-2 text-xs font-semibold transition-all"
+          class="whitespace-nowrap rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors"
           :class="
             libraryStore.formatFilter === 'djvu'
-              ? 'bg-zinc-900 text-white shadow-sm'
+              ? 'bg-zinc-900 text-white'
               : 'bg-zinc-100 text-zinc-600 hover:bg-zinc-200'
           "
           @click="setFormat('djvu')"
@@ -377,7 +379,7 @@ const isGridLoading = computed((): boolean => {
         </span>
       </div>
 
-      <div class="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
+      <div class="grid grid-cols-3 gap-x-3 gap-y-5 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6">
         <BookCardSkeleton
           v-for="index in 8"
           :key="index"
@@ -413,7 +415,7 @@ const isGridLoading = computed((): boolean => {
           </span>
         </div>
 
-        <div class="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
+        <div class="grid grid-cols-3 gap-x-3 gap-y-5 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6">
           <BookCard
             v-for="book in pinnedBooks"
             :key="book.id"
@@ -428,21 +430,14 @@ const isGridLoading = computed((): boolean => {
       <div
         v-if="pinnedBooks.length > 0 && unpinnedBooks.length > 0"
         data-testid="books-section-divider"
-        class="relative my-4"
+        class="px-1 pt-2 text-xs font-bold uppercase tracking-wider text-zinc-400"
       >
-        <div class="absolute inset-0 flex items-center">
-          <div class="w-full border-t border-zinc-200"></div>
-        </div>
-        <div class="relative flex justify-start">
-          <span class="bg-white/80 pr-3 text-xs font-bold uppercase tracking-wider text-zinc-400">
-            {{ t('library.allBooksSection') }}
-          </span>
-        </div>
+        {{ t('library.allBooksSection') }}
       </div>
 
       <div
         v-if="unpinnedBooks.length > 0"
-        class="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5"
+        class="grid grid-cols-3 gap-x-3 gap-y-5 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6"
       >
         <BookCard
           v-for="book in unpinnedBooks"
@@ -458,7 +453,7 @@ const isGridLoading = computed((): boolean => {
     <div
       v-else
       data-testid="empty-library-state"
-      class="flex flex-col items-center justify-center rounded-3xl border border-dashed border-zinc-200 bg-zinc-50/50 px-4 py-16 text-center"
+      class="flex flex-col items-center justify-center px-4 py-16 text-center"
     >
       <div
         class="mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-indigo-50 text-indigo-600"
@@ -481,7 +476,7 @@ const isGridLoading = computed((): boolean => {
       <p class="mb-6 max-w-sm text-xs text-zinc-500">{{ t('library.emptySubtitle') }}</p>
       <button
         type="button"
-        class="rounded-xl bg-indigo-600 px-5 py-2.5 text-xs font-semibold text-white shadow-sm transition-all hover:bg-indigo-700 active:scale-95"
+        class="rounded-full bg-indigo-600 px-6 py-3 text-sm font-semibold text-white transition-all hover:bg-indigo-700 active:scale-95"
         @click="emit('open-scanner')"
       >
         {{ t('library.scanDevice') }}

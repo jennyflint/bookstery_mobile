@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { mount } from '@vue/test-utils';
 import BookCard from '../../../app/components/library/BookCard.vue';
 import type { BookRecord } from '../../../app/types';
@@ -126,19 +126,23 @@ describe('BookCard Component', () => {
     expect(wrapper.emitted('delete')?.[0]).toEqual([baseBook.id]);
   });
 
-  it('should render menu button and emit open-menu with book when clicked', async () => {
+  it('should not render a separate menu button and emit open-menu on long press', async () => {
+    vi.useFakeTimers();
     const wrapper = mount(BookCard, {
       props: {
         book: baseBook,
       },
     });
 
-    const menuBtn = wrapper.find('[data-testid="book-menu-btn"]');
-    expect(menuBtn.exists()).toBe(true);
+    expect(wrapper.find('[data-testid="book-menu-btn"]').exists()).toBe(false);
 
-    await menuBtn.trigger('click');
+    await wrapper
+      .find('[data-testid="book-card"]')
+      .trigger('touchstart', { touches: [{ clientX: 10, clientY: 10 }] });
+    vi.advanceTimersByTime(600);
 
     expect(wrapper.emitted('open-menu')).toBeTruthy();
     expect(wrapper.emitted('open-menu')?.[0]).toEqual([baseBook]);
+    vi.useRealTimers();
   });
 });

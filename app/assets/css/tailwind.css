@@ -23,9 +23,38 @@
   --color-app-accent-900: #312e81;
 }
 
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
+}
+
 body {
   background-color: var(--color-app-bg);
   color: var(--color-app-text);
+  font-family: system-ui, -apple-system, 'Roboto', 'Segoe UI', sans-serif;
+  -webkit-font-smoothing: antialiased;
+  /* Prevent rubber-band / pull-to-refresh so the shell feels native */
+  overscroll-behavior-y: none;
+}
+
+/* App chrome (buttons, links, nav) should not be selectable or show a long-press callout */
+button,
+a,
+nav,
+[role='button'] {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+/* Hide scrollbars like native mobile lists */
+* {
+  scrollbar-width: none;
+}
+
+*::-webkit-scrollbar {
+  display: none;
 }
 
 .app-shell {

@@ -33,8 +33,8 @@ registerBackHandler(() => {
 
 <template>
   <header
-    class="app-header sticky top-0 z-30 border-b border-zinc-200 bg-white/90 px-4 py-3 backdrop-blur"
-    :style="{ paddingTop: 'calc(0.75rem + env(safe-area-inset-top, 0px))' }"
+    class="app-header sticky top-0 z-30 bg-white/90 px-4 py-2.5 backdrop-blur-md"
+    :style="{ paddingTop: 'calc(0.625rem + env(safe-area-inset-top, 0px))' }"
   >
     <div class="mx-auto flex max-w-5xl items-center justify-between gap-2">
       <div class="flex items-center gap-2 shrink-0 min-w-0">
