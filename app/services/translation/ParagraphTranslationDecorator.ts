@@ -289,17 +289,17 @@ export class ParagraphTranslationDecorator {
   }
 
   private describeError(err: unknown): string {
-    if (err instanceof TranslationRequestError && err.status === 429) {
-      return this.labels.rateLimited;
+    if (err instanceof TranslationRequestError) {
+      return err.status === 429 ? this.labels.rateLimited : `${this.labels.error} (HTTP ${err.status})`;
     }
     const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
-    const isNetworkFailure =
-      err instanceof TypeError || (err instanceof Error && err.name === 'AbortError');
-    if (isOffline || isNetworkFailure) {
+    if (isOffline || (err instanceof Error && err.name === 'AbortError')) {
       return this.labels.offline;
     }
-    if (err instanceof TranslationRequestError) {
-      return `${this.labels.error} (HTTP ${err.status})`;
+    // While online, a failed fetch (TypeError) is almost always Google's 429 page: it carries
+    // no CORS headers, so the WebView hides the status and reports a generic network error.
+    if (err instanceof TypeError) {
+      return this.labels.rateLimited;
     }
     return this.labels.error;
   }

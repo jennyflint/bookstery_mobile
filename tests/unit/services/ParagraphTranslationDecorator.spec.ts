@@ -146,7 +146,8 @@ describe('ParagraphTranslationDecorator (single floating button)', () => {
   it.each([
     [new TranslationRequestError(429), 'RateLimited'],
     [new TranslationRequestError(503), 'Error (HTTP 503)'],
-    [new TypeError('Failed to fetch'), 'Offline'],
+    [new TypeError('Failed to fetch'), 'RateLimited'],
+    [Object.assign(new Error('aborted'), { name: 'AbortError' }), 'Offline'],
   ])('explains the failure reason (%s)', async (failure, expected) => {
     const decorator = new ParagraphTranslationDecorator(vi.fn().mockRejectedValue(failure), labels);
     decorator.attach(host);
