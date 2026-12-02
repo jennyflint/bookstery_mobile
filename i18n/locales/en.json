@@ -187,7 +187,9 @@
     "paragraphTranslateHide": "Hide translation",
     "paragraphTranslateLoading": "Translating…",
     "paragraphTranslateError": "Translation failed. Tap again to retry.",
-    "paragraphTranslateClose": "Close translation"
+    "paragraphTranslateClose": "Close translation",
+    "paragraphTranslateRateLimited": "Google temporarily limited translations (too many requests). Try again in a few minutes.",
+    "paragraphTranslateOffline": "Can't reach Google Translate. Check your connection and tap again."
   },
   "theme": {
     "light": "Light",

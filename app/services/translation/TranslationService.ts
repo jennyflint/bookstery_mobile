@@ -2,6 +2,17 @@ import { Clipboard } from '@capacitor/clipboard';
 import { SqliteService } from '../database/SqliteService';
 import type { TranslationResult } from '../../types';
 
+/** HTTP failure from the Google Translate endpoint; `status` 429 means Google rate-limited us. */
+export class TranslationRequestError extends Error {
+  readonly status: number;
+
+  constructor(status: number) {
+    super(`Translation API request failed with status: ${status}`);
+    this.name = 'TranslationRequestError';
+    this.status = status;
+  }
+}
+
 export class TranslationService {
   private static instance: TranslationService | null = null;
   private sqliteService: SqliteService;
@@ -129,7 +140,7 @@ export class TranslationService {
       }
 
       if (!response.ok) {
-        throw new Error(`Translation API request failed with status: ${response.status}`);
+        throw new TranslationRequestError(response.status);
       }
 
       const json = await response.json();

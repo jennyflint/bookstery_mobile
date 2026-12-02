@@ -3,6 +3,7 @@ import type {
   ParagraphTranslationLabels,
   ParagraphTranslationPosition,
 } from '../../types';
+import { TranslationRequestError } from './TranslationService';
 
 /** Marker attribute on every node injected into book content (never part of the book itself). */
 export const PARAGRAPH_TRANSLATION_UI_ATTR = 'data-bks-tr-ui';
@@ -281,10 +282,26 @@ export class ParagraphTranslationDecorator {
       block.dataset.state = 'done';
     } catch (err) {
       console.warn('[ParagraphTranslation] Translation failed:', err);
-      setBlockText(block, this.labels.error);
+      setBlockText(block, this.describeError(err));
       block.dataset.state = 'error';
     }
     this.afterToggle(p);
+  }
+
+  private describeError(err: unknown): string {
+    if (err instanceof TranslationRequestError && err.status === 429) {
+      return this.labels.rateLimited;
+    }
+    const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+    const isNetworkFailure =
+      err instanceof TypeError || (err instanceof Error && err.name === 'AbortError');
+    if (isOffline || isNetworkFailure) {
+      return this.labels.offline;
+    }
+    if (err instanceof TranslationRequestError) {
+      return `${this.labels.error} (HTTP ${err.status})`;
+    }
+    return this.labels.error;
   }
 
   /** Builds the translation block: a text holder plus a close (×) button. */

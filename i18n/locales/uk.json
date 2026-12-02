@@ -187,7 +187,9 @@
     "paragraphTranslateHide": "Сховати переклад",
     "paragraphTranslateLoading": "Перекладаю…",
     "paragraphTranslateError": "Не вдалося перекласти. Натисніть ще раз.",
-    "paragraphTranslateClose": "Закрити переклад"
+    "paragraphTranslateClose": "Закрити переклад",
+    "paragraphTranslateRateLimited": "Google тимчасово обмежив переклад (забагато запитів). Спробуйте за кілька хвилин.",
+    "paragraphTranslateOffline": "Немає з'єднання з Google Translate. Перевірте інтернет і натисніть ще раз."
   },
   "theme": {
     "light": "Світла",

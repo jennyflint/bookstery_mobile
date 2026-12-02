@@ -45,6 +45,8 @@ export function useParagraphTranslation(rootRef: Ref<HTMLElement | null>): void 
         hide: t('reader.paragraphTranslateHide'),
         loading: t('reader.paragraphTranslateLoading'),
         error: t('reader.paragraphTranslateError'),
+        rateLimited: t('reader.paragraphTranslateRateLimited'),
+        offline: t('reader.paragraphTranslateOffline'),
         close: t('reader.paragraphTranslateClose'),
       },
       settingsStore.paragraphTranslationPosition,

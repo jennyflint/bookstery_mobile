@@ -22,6 +22,10 @@ export interface ParagraphTranslationLabels {
   hide: string;
   loading: string;
   error: string;
+  /** Shown when Google answers 429 (too many requests). */
+  rateLimited: string;
+  /** Shown when the device is offline or the request timed out. */
+  offline: string;
   close: string;
 }
 

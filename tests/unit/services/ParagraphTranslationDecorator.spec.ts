@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { TranslationRequestError } from '../../../app/services/translation/TranslationService';
 import {
   ParagraphTranslationDecorator,
   PARAGRAPH_TRANSLATION_UI_ATTR,
@@ -10,6 +11,8 @@ const labels = {
   hide: 'Hide',
   loading: 'Loading',
   error: 'Error',
+  rateLimited: 'RateLimited',
+  offline: 'Offline',
   close: 'Close',
 };
 
@@ -137,6 +140,21 @@ describe('ParagraphTranslationDecorator (single floating button)', () => {
     host.querySelector<HTMLElement>('[data-testid="paragraph-translate-button"]')!.click();
     await flush();
     expect(host.querySelector('#b [data-bks-tr-text]')!.textContent).toBe('Error');
+    decorator.detach();
+  });
+
+  it.each([
+    [new TranslationRequestError(429), 'RateLimited'],
+    [new TranslationRequestError(503), 'Error (HTTP 503)'],
+    [new TypeError('Failed to fetch'), 'Offline'],
+  ])('explains the failure reason (%s)', async (failure, expected) => {
+    const decorator = new ParagraphTranslationDecorator(vi.fn().mockRejectedValue(failure), labels);
+    decorator.attach(host);
+    decorator.update();
+
+    host.querySelector<HTMLElement>('[data-testid="paragraph-translate-button"]')!.click();
+    await flush();
+    expect(host.querySelector('#b [data-bks-tr-text]')!.textContent).toBe(expected);
     decorator.detach();
   });
 
