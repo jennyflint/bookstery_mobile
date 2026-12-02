@@ -8,4 +8,22 @@ export interface ScreenControlSettings {
   volumeKeyPageTurn?: boolean;
   invertVolumeKeys?: boolean;
   paginationMode?: import('./index').ReaderPaginationMode;
+  /** Shows a small Google Translate button next to every paragraph in the reader. */
+  paragraphTranslation?: boolean;
+  /** Where the paragraph translation is shown relative to the original text. */
+  paragraphTranslationPosition?: ParagraphTranslationPosition;
 }
+
+export type ParagraphTranslationPosition = 'above' | 'below';
+
+/** Localized strings used by the in-reader paragraph translation UI. */
+export interface ParagraphTranslationLabels {
+  translate: string;
+  hide: string;
+  loading: string;
+  error: string;
+  close: string;
+}
+
+/** Translates a single paragraph of plain text and resolves with the translated text. */
+export type ParagraphTranslateFn = (text: string) => Promise<string>;

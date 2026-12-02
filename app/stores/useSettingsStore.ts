@@ -1,7 +1,12 @@
 import { defineStore } from 'pinia';
 import { ScreenControlService } from '../services/ScreenControlService';
 import { useReaderStore } from './readerStore';
-import type { ReaderPaginationMode, ScreenControlSettings, ScreenOrientationMode } from '../types';
+import type {
+  ParagraphTranslationPosition,
+  ReaderPaginationMode,
+  ScreenControlSettings,
+  ScreenOrientationMode,
+} from '../types';
 
 export const SETTINGS_STORAGE_KEY = 'bookstery_screen_control_settings';
 
@@ -13,6 +18,8 @@ export const DEFAULT_SCREEN_CONTROL_SETTINGS: Required<ScreenControlSettings> = 
   volumeKeyPageTurn: true,
   invertVolumeKeys: false,
   paginationMode: 'scroll',
+  paragraphTranslation: false,
+  paragraphTranslationPosition: 'below',
 };
 
 function getStoredSettings(): Required<ScreenControlSettings> {
@@ -75,6 +82,15 @@ function getStoredSettings(): Required<ScreenControlSettings> {
             ? parsed.invertVolumeKeys
             : DEFAULT_SCREEN_CONTROL_SETTINGS.invertVolumeKeys,
         paginationMode: effectivePaginationMode,
+        paragraphTranslation:
+          typeof parsed.paragraphTranslation === 'boolean'
+            ? parsed.paragraphTranslation
+            : DEFAULT_SCREEN_CONTROL_SETTINGS.paragraphTranslation,
+        paragraphTranslationPosition:
+          parsed.paragraphTranslationPosition === 'above' ||
+          parsed.paragraphTranslationPosition === 'below'
+            ? parsed.paragraphTranslationPosition
+            : DEFAULT_SCREEN_CONTROL_SETTINGS.paragraphTranslationPosition,
       };
     } else {
       return {
@@ -110,6 +126,9 @@ export const useSettingsStore = defineStore('settings', {
       volumeKeyPageTurn: initial.volumeKeyPageTurn,
       invertVolumeKeys: initial.invertVolumeKeys,
       paginationMode: initial.paginationMode as ReaderPaginationMode,
+      paragraphTranslation: initial.paragraphTranslation,
+      paragraphTranslationPosition:
+        initial.paragraphTranslationPosition as ParagraphTranslationPosition,
       isReaderActive: false,
     };
   },
@@ -248,6 +267,16 @@ export const useSettingsStore = defineStore('settings', {
       } catch {}
     },
 
+    setParagraphTranslation(enabled: boolean): void {
+      this.paragraphTranslation = enabled;
+      this.persist();
+    },
+
+    setParagraphTranslationPosition(position: ParagraphTranslationPosition): void {
+      this.paragraphTranslationPosition = position;
+      this.persist();
+    },
+
     resetToDefault(): void {
       this.keepScreenAwake = DEFAULT_SCREEN_CONTROL_SETTINGS.keepScreenAwake;
       this.orientationLock = DEFAULT_SCREEN_CONTROL_SETTINGS.orientationLock;
@@ -257,6 +286,9 @@ export const useSettingsStore = defineStore('settings', {
       this.volumeKeyPageTurn = DEFAULT_SCREEN_CONTROL_SETTINGS.volumeKeyPageTurn;
       this.invertVolumeKeys = DEFAULT_SCREEN_CONTROL_SETTINGS.invertVolumeKeys;
       this.paginationMode = DEFAULT_SCREEN_CONTROL_SETTINGS.paginationMode ?? 'scroll';
+      this.paragraphTranslation = DEFAULT_SCREEN_CONTROL_SETTINGS.paragraphTranslation;
+      this.paragraphTranslationPosition =
+        DEFAULT_SCREEN_CONTROL_SETTINGS.paragraphTranslationPosition;
       this.persist();
 
       try {
@@ -290,6 +322,8 @@ export const useSettingsStore = defineStore('settings', {
         volumeKeyPageTurn: this.volumeKeyPageTurn,
         invertVolumeKeys: this.invertVolumeKeys,
         paginationMode: this.paginationMode,
+        paragraphTranslation: this.paragraphTranslation,
+        paragraphTranslationPosition: this.paragraphTranslationPosition,
       });
     },
   },

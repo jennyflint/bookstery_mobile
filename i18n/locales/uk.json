@@ -182,7 +182,12 @@
     "backgroundColor": "Фон книги",
     "customColors": "Власні кольори",
     "preview": "Попередній перегляд",
-    "previewSample": "Швидка бура лисиця стрибає через ледачого собаку. Це зразок тексту книги."
+    "previewSample": "Швидка бура лисиця стрибає через ледачого собаку. Це зразок тексту книги.",
+    "paragraphTranslate": "Перекласти абзац",
+    "paragraphTranslateHide": "Сховати переклад",
+    "paragraphTranslateLoading": "Перекладаю…",
+    "paragraphTranslateError": "Не вдалося перекласти. Натисніть ще раз.",
+    "paragraphTranslateClose": "Закрити переклад"
   },
   "theme": {
     "light": "Світла",
@@ -268,7 +273,12 @@
     "invertVolumeKeys": "Інвертувати кнопки гучності",
     "invertVolumeKeysDesc": "Змінити напрямок кнопок (Гучність вгору = вперед, вниз = назад)",
     "language": "Мова інтерфейсу",
-    "version": "Версія"
+    "version": "Версія",
+    "paragraphTranslation": "Переклад абзаців",
+    "paragraphTranslationDesc": "Одна кнопка перекладу (Google Translate) біля абзацу, який ви зараз читаєте",
+    "paragraphTranslationPosition": "Де показувати переклад",
+    "paragraphTranslationAbove": "Над абзацом",
+    "paragraphTranslationBelow": "Під абзацом"
   },
   "highlights": {
     "addNote": "Додати нотатку",

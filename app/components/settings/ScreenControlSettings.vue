@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useSettingsStore } from '../../stores/useSettingsStore';
 import { useReaderStore } from '../../stores/readerStore';
-import type { ScreenOrientationMode } from '../../types';
+import type { ParagraphTranslationPosition, ScreenOrientationMode } from '../../types';
 
 defineProps<{
   /**
@@ -35,6 +35,19 @@ const toggleInvertVolumeKeys = (): void => {
   const nextValue = !settingsStore.invertVolumeKeys;
   readerStore.setInvertVolumeKeys(nextValue);
   settingsStore.setInvertVolumeKeys(nextValue);
+};
+
+const toggleParagraphTranslation = (): void => {
+  settingsStore.setParagraphTranslation(!settingsStore.paragraphTranslation);
+};
+
+const paragraphTranslationPositions: { value: ParagraphTranslationPosition; labelKey: string }[] = [
+  { value: 'above', labelKey: 'settings.paragraphTranslationAbove' },
+  { value: 'below', labelKey: 'settings.paragraphTranslationBelow' },
+];
+
+const selectParagraphTranslationPosition = (position: ParagraphTranslationPosition): void => {
+  settingsStore.setParagraphTranslationPosition(position);
 };
 </script>
 
@@ -286,6 +299,70 @@ const toggleInvertVolumeKeys = (): void => {
           :class="settingsStore.invertVolumeKeys ? 'translate-x-5' : 'translate-x-0'"
         />
       </button>
+    </div>
+    <!-- 5. Per-paragraph Google Translate buttons -->
+    <div class="flex items-center justify-between gap-4 border-t border-gray-100 pt-3">
+      <div class="flex-1 space-y-0.5 pr-2">
+        <label
+          for="paragraph-translation-switch"
+          class="block cursor-pointer select-none text-xs font-semibold text-gray-900"
+        >
+          {{ t('settings.paragraphTranslation') }}
+        </label>
+        <p class="text-[11px] leading-relaxed text-gray-500">
+          {{ t('settings.paragraphTranslationDesc') }}
+        </p>
+      </div>
+
+      <!-- Toggle Switch -->
+      <button
+        id="paragraph-translation-switch"
+        type="button"
+        role="switch"
+        :aria-checked="settingsStore.paragraphTranslation"
+        data-testid="paragraph-translation-toggle"
+        class="focus:outline-hidden relative inline-flex h-7 w-12 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2"
+        :class="settingsStore.paragraphTranslation ? 'bg-indigo-600' : 'bg-gray-200'"
+        @click="toggleParagraphTranslation"
+      >
+        <span class="sr-only">{{ t('settings.paragraphTranslation') }}</span>
+        <span
+          class="pointer-events-none inline-block h-6 w-6 transform rounded-full bg-white shadow-md ring-0 transition duration-200 ease-in-out"
+          :class="settingsStore.paragraphTranslation ? 'translate-x-5' : 'translate-x-0'"
+        />
+      </button>
+    </div>
+    <!-- 6. Paragraph translation position (shown when paragraph translation is enabled) -->
+    <div
+      v-if="settingsStore.paragraphTranslation"
+      data-testid="paragraph-translation-position-section"
+      class="space-y-2 border-t border-gray-100 pt-3"
+    >
+      <label class="block select-none text-xs font-semibold text-gray-900">
+        {{ t('settings.paragraphTranslationPosition') }}
+      </label>
+      <div
+        role="group"
+        :aria-label="t('settings.paragraphTranslationPosition')"
+        class="grid grid-cols-2 gap-1.5 rounded-2xl bg-gray-100 p-1"
+      >
+        <button
+          v-for="option in paragraphTranslationPositions"
+          :key="option.value"
+          type="button"
+          :data-testid="`paragraph-translation-${option.value}-btn`"
+          :aria-pressed="settingsStore.paragraphTranslationPosition === option.value"
+          class="flex min-h-[44px] select-none items-center justify-center rounded-xl px-2.5 py-2 text-xs font-bold transition-all duration-150 active:scale-95"
+          :class="
+            settingsStore.paragraphTranslationPosition === option.value
+              ? 'border border-gray-200 bg-white text-gray-900 shadow-sm'
+              : 'text-gray-600 hover:bg-white/50 hover:text-gray-900'
+          "
+          @click="selectParagraphTranslationPosition(option.value)"
+        >
+          <span class="truncate">{{ t(option.labelKey) }}</span>
+        </button>
+      </div>
     </div>
   </section>
 </template>

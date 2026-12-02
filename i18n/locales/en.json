@@ -182,7 +182,12 @@
     "backgroundColor": "Book background",
     "customColors": "Custom colors",
     "preview": "Preview",
-    "previewSample": "The quick brown fox jumps over the lazy dog. Sample book text preview."
+    "previewSample": "The quick brown fox jumps over the lazy dog. Sample book text preview.",
+    "paragraphTranslate": "Translate paragraph",
+    "paragraphTranslateHide": "Hide translation",
+    "paragraphTranslateLoading": "Translating…",
+    "paragraphTranslateError": "Translation failed. Tap again to retry.",
+    "paragraphTranslateClose": "Close translation"
   },
   "theme": {
     "light": "Light",
@@ -268,7 +273,12 @@
     "invertVolumeKeys": "Invert Volume Buttons",
     "invertVolumeKeysDesc": "Swap volume buttons (Volume Up = Next, Volume Down = Prev)",
     "language": "Interface Language",
-    "version": "Version"
+    "version": "Version",
+    "paragraphTranslation": "Paragraph translation",
+    "paragraphTranslationDesc": "One translate button (Google Translate) next to the paragraph you are reading",
+    "paragraphTranslationPosition": "Translation position",
+    "paragraphTranslationAbove": "Above paragraph",
+    "paragraphTranslationBelow": "Below paragraph"
   },
   "highlights": {
     "addNote": "Add Note",

@@ -3,6 +3,7 @@ import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
 import { useReaderStore } from '../../stores/readerStore';
 import { usePinchZoom } from '../../composables/usePinchZoom';
 import { useTextSelection } from '../../composables/useTextSelection';
+import { useParagraphTranslation } from '../../composables/useParagraphTranslation';
 import { shouldIgnoreReaderTap } from '../../services/selection/SelectionGuard';
 import PdfViewer from './PdfViewer.vue';
 import type { ZoomableContainerElement, ReaderEngineInterface } from '../../types';
@@ -25,6 +26,9 @@ const scrollContainerRef = ref<HTMLElement | null>(null);
 const zoomSizerRef = ref<HTMLElement | null>(null);
 const gestureTargetRef = ref<HTMLElement | null>(null);
 const containerRef = ref<ZoomableContainerElement | null>(null);
+
+// Floating Google Translate button next to the paragraph being read (enabled from settings).
+useParagraphTranslation(viewportWrapperRef);
 
 const {
   scale,
