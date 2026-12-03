@@ -189,7 +189,8 @@
     "paragraphTranslateError": "Не вдалося перекласти. Натисніть ще раз.",
     "paragraphTranslateClose": "Закрити переклад",
     "paragraphTranslateRateLimited": "Google тимчасово обмежив переклад (забагато запитів). Спробуйте за кілька хвилин.",
-    "paragraphTranslateOffline": "Немає з'єднання з Google Translate. Перевірте інтернет і натисніть ще раз."
+    "paragraphTranslateOffline": "Немає з'єднання з Google Translate. Перевірте інтернет і натисніть ще раз.",
+    "paragraphTranslateOpenedExternally": "Google обмежив безкоштовний переклад на 5 хвилин. Абзац скопійовано й відкрито в Google Перекладачі."
   },
   "theme": {
     "light": "Світла",
@@ -208,7 +209,8 @@
     "sourceText": "Оригінал",
     "translatedText": "Переклад",
     "translationFailed": "Не вдалося перекласти текст. Перевірте з'єднання з інтернетом.",
-    "retry": "Спробувати знову"
+    "retry": "Спробувати знову",
+    "openedInGoogleTranslate": "Google обмежив безкоштовний переклад на 5 хвилин. Текст скопійовано й відкрито в Google Перекладачі."
   },
   "dictionary": {
     "title": "Збережені слова та фрази",

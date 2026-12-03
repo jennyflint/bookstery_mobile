@@ -189,7 +189,8 @@
     "paragraphTranslateError": "Translation failed. Tap again to retry.",
     "paragraphTranslateClose": "Close translation",
     "paragraphTranslateRateLimited": "Google temporarily limited translations (too many requests). Try again in a few minutes.",
-    "paragraphTranslateOffline": "Can't reach Google Translate. Check your connection and tap again."
+    "paragraphTranslateOffline": "Can't reach Google Translate. Check your connection and tap again.",
+    "paragraphTranslateOpenedExternally": "Google limited free translation for 5 minutes. The paragraph was copied and opened in Google Translate."
   },
   "theme": {
     "light": "Light",
@@ -208,7 +209,8 @@
     "sourceText": "Source Text",
     "translatedText": "Translation",
     "translationFailed": "Failed to translate text. Please check your internet connection.",
-    "retry": "Retry"
+    "retry": "Retry",
+    "openedInGoogleTranslate": "Google limited free translation for 5 minutes. The text was copied and opened in Google Translate."
   },
   "dictionary": {
     "title": "Saved Words & Phrases",

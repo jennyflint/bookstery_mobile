@@ -1,5 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { TranslationService } from '../../../app/services/translation/TranslationService';
+import {
+  TranslationService,
+  TranslationRequestError,
+  TRANSLATION_RATE_LIMIT_COOLDOWN_MS,
+  isTranslationRateLimitError,
+} from '../../../app/services/translation/TranslationService';
 import type { SqliteService } from '../../../app/services/database/SqliteService';
 
 describe('TranslationService', () => {
@@ -221,6 +226,93 @@ describe('TranslationService', () => {
       await expect(service.translateText('Failed sentence', 'uk', 'auto')).rejects.toThrow(
         'Translation API request failed with status: 500',
       );
+    });
+  });
+
+  describe('rate-limit cooldown', () => {
+    beforeEach(() => {
+      localStorage.clear();
+    });
+
+    it('pauses API requests for 5 minutes and persists the cooldown', () => {
+      const first = new TranslationService({} as never);
+      expect(first.isRateLimited(1_000)).toBe(false);
+
+      first.markRateLimited(1_000);
+      expect(first.isRateLimited(1_000 + TRANSLATION_RATE_LIMIT_COOLDOWN_MS - 1)).toBe(true);
+      expect(first.isRateLimited(1_000 + TRANSLATION_RATE_LIMIT_COOLDOWN_MS)).toBe(false);
+
+      // A fresh instance (e.g. after an app restart) still sees the cooldown.
+      const second = new TranslationService({} as never);
+      expect(second.isRateLimited(2_000)).toBe(true);
+    });
+
+    it('classifies rate-limit errors', () => {
+      expect(isTranslationRateLimitError(new TranslationRequestError(429))).toBe(true);
+      expect(isTranslationRateLimitError(new TypeError('Failed to fetch'))).toBe(true);
+      expect(isTranslationRateLimitError(new TranslationRequestError(500))).toBe(false);
+      expect(isTranslationRateLimitError(new Error('other'))).toBe(false);
+    });
+  });
+
+  describe('translateOrHandOff (selection translation)', () => {
+    beforeEach(() => {
+      localStorage.clear();
+    });
+
+    it('returns the translation when Google answers', async () => {
+      const svc = new TranslationService({} as never);
+      vi.spyOn(svc, 'translateText').mockResolvedValue({
+        sourceText: 'hello',
+        translatedText: 'привіт',
+        sourceLang: 'en',
+        targetLang: 'uk',
+      });
+      const open = vi.spyOn(svc, 'openInGoogleTranslate').mockResolvedValue();
+
+      const res = await svc.translateOrHandOff('hello');
+      expect(res).toEqual({ result: expect.objectContaining({ translatedText: 'привіт' }), handedOff: false });
+      expect(open).not.toHaveBeenCalled();
+    });
+
+    it('hands off to Google Translate and starts the cooldown on a rate limit', async () => {
+      const svc = new TranslationService({} as never);
+      const translate = vi
+        .spyOn(svc, 'translateText')
+        .mockRejectedValue(new TypeError('Failed to fetch'));
+      const open = vi.spyOn(svc, 'openInGoogleTranslate').mockResolvedValue();
+
+      expect(await svc.translateOrHandOff('hello')).toEqual({ result: null, handedOff: true });
+      expect(open).toHaveBeenCalledWith('hello', 'uk');
+      expect(svc.isRateLimited()).toBe(true);
+
+      // During the cooldown the API is not called at all.
+      await svc.translateOrHandOff('again');
+      expect(translate).toHaveBeenCalledTimes(1);
+      expect(open).toHaveBeenCalledTimes(2);
+    });
+
+    it('re-throws errors that are not rate limits', async () => {
+      const svc = new TranslationService({} as never);
+      vi.spyOn(svc, 'translateText').mockRejectedValue(new TranslationRequestError(500));
+      await expect(svc.translateOrHandOff('hello')).rejects.toBeInstanceOf(TranslationRequestError);
+    });
+  });
+
+  describe('openInGoogleTranslate', () => {
+    it('copies the text and opens the website outside the Android app', async () => {
+      const svc = new TranslationService({} as never);
+      const copy = vi.spyOn(svc, 'copyToClipboard').mockResolvedValue();
+      const openSpy = vi.spyOn(window, 'open').mockReturnValue(null);
+
+      await svc.openInGoogleTranslate('Арман шагнул ближе.', 'uk');
+
+      expect(copy).toHaveBeenCalledWith('Арман шагнул ближе.');
+      expect(openSpy).toHaveBeenCalledTimes(1);
+      const url = new URL(openSpy.mock.calls[0]![0] as string);
+      expect(url.hostname).toBe('translate.google.com');
+      expect(url.searchParams.get('text')).toBe('Арман шагнул ближе.');
+      expect(url.searchParams.get('tl')).toBe('uk');
     });
   });
 });

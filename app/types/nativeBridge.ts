@@ -112,6 +112,15 @@ export interface OpenFileIntentApi {
   dismissOpenFileError: () => void;
 }
 
+export interface NativeOpenGoogleTranslateOptions {
+  text: string;
+  targetLang: string;
+}
+
+export interface NativeOpenGoogleTranslateResult {
+  openedIn: 'app' | 'web';
+}
+
 export interface NativeReaderBridgePlugin {
   scanDirectory: (options: NativeScanDirectoryOptions) => Promise<NativeScanDirectoryResult>;
   scanDownloads?: (options?: NativeScanDownloadsOptions) => Promise<NativeScanDirectoryResult>;
@@ -127,6 +136,10 @@ export interface NativeReaderBridgePlugin {
   setVolumeInterception: (options: { enabled: boolean }) => Promise<{ enabled: boolean }>;
   isInterceptionEnabled: () => Promise<{ enabled: boolean }>;
   exitApp: () => Promise<void>;
+  /** Opens the Google Translate app with the text prefilled (website if the app is missing). */
+  openGoogleTranslate?: (
+    options: NativeOpenGoogleTranslateOptions,
+  ) => Promise<NativeOpenGoogleTranslateResult>;
   consumePendingOpenFile?: () => Promise<NativeConsumeOpenFileResult>;
   addListener: ((
     eventName: 'volumeKeyPressed',

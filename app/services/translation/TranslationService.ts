@@ -1,6 +1,11 @@
 import { Clipboard } from '@capacitor/clipboard';
 import { SqliteService } from '../database/SqliteService';
 import type { TranslationResult } from '../../types';
+import {
+  NativeReaderBridge,
+  buildGoogleTranslateWebUrl,
+  isNativeReaderBridgeAvailable,
+} from '../NativeReaderBridge';
 
 /** HTTP failure from the Google Translate endpoint; `status` 429 means Google rate-limited us. */
 export class TranslationRequestError extends Error {
@@ -11,6 +16,22 @@ export class TranslationRequestError extends Error {
     this.name = 'TranslationRequestError';
     this.status = status;
   }
+}
+
+/** How long to stop calling Google's free endpoint after it rate-limits us. */
+export const TRANSLATION_RATE_LIMIT_COOLDOWN_MS = 5 * 60 * 1000;
+const RATE_LIMIT_STORAGE_KEY = 'bookstery_translation_rate_limited_until';
+
+/**
+ * True when an error means Google rate-limited us. A 429 page has no CORS headers, so in the
+ * WebView it usually surfaces as a generic fetch TypeError while the device is online.
+ */
+export function isTranslationRateLimitError(err: unknown): boolean {
+  if (err instanceof TranslationRequestError) {
+    return err.status === 429;
+  }
+  const isOnline = typeof navigator === 'undefined' || navigator.onLine !== false;
+  return err instanceof TypeError && isOnline;
 }
 
 export class TranslationService {
@@ -235,16 +256,82 @@ export class TranslationService {
     });
   }
 
-  openGoogleTranslateIntent(text: string, targetLang: string = 'uk'): void {
-    const cleanText = encodeURIComponent(text.trim());
-    const nativeUri = `googletranslate://translate?text=${cleanText}&tl=${targetLang}`;
-    const webFallback = `https://translate.google.com/?sl=auto&tl=${targetLang}&text=${cleanText}&op=translate`;
+  /** Timestamp (ms) until which API requests are paused; persisted across app restarts. */
+  private rateLimitedUntil = 0;
 
+  isRateLimited(now: number = Date.now()): boolean {
+    if (this.rateLimitedUntil === 0 && typeof localStorage !== 'undefined') {
+      try {
+        this.rateLimitedUntil = Number(localStorage.getItem(RATE_LIMIT_STORAGE_KEY)) || 0;
+      } catch {
+        // Storage unavailable: keep the in-memory value.
+      }
+    }
+    return now < this.rateLimitedUntil;
+  }
+
+  markRateLimited(now: number = Date.now()): void {
+    this.rateLimitedUntil = now + TRANSLATION_RATE_LIMIT_COOLDOWN_MS;
+    if (typeof localStorage !== 'undefined') {
+      try {
+        localStorage.setItem(RATE_LIMIT_STORAGE_KEY, String(this.rateLimitedUntil));
+      } catch {
+        // Storage unavailable: the in-memory cooldown still applies for this session.
+      }
+    }
+  }
+
+  /**
+   * Translates via Google's free endpoint unless it is cooling down after a rate limit.
+   * On a rate limit (or during the cooldown) the text is copied and opened in Google Translate
+   * instead, and `handedOff` is true. Other errors are re-thrown.
+   */
+  async translateOrHandOff(
+    text: string,
+    targetLang: string = 'uk',
+  ): Promise<{ result: TranslationResult | null; handedOff: boolean }> {
+    if (this.isRateLimited()) {
+      await this.openInGoogleTranslate(text, targetLang);
+      return { result: null, handedOff: true };
+    }
+    try {
+      return { result: await this.translateText(text, targetLang), handedOff: false };
+    } catch (err) {
+      if (!isTranslationRateLimitError(err)) throw err;
+      this.markRateLimited();
+      await this.openInGoogleTranslate(text, targetLang);
+      return { result: null, handedOff: true };
+    }
+  }
+
+  /** Copies the text to the clipboard and opens it in the Google Translate app (or website). */
+  async openInGoogleTranslate(text: string, targetLang: string = 'uk'): Promise<void> {
+    try {
+      await this.copyToClipboard(text);
+    } catch {
+      // Copying is a convenience; opening the translator matters more.
+    }
+    await this.openGoogleTranslateIntent(text, targetLang);
+  }
+
+  /**
+   * Opens Google Translate with the text prefilled: the Android app via a native share intent,
+   * otherwise translate.google.com.
+   */
+  async openGoogleTranslateIntent(text: string, targetLang: string = 'uk'): Promise<void> {
+    const clean = text.trim();
+    if (!clean) return;
+
+    if (isNativeReaderBridgeAvailable() && NativeReaderBridge.openGoogleTranslate) {
+      try {
+        await NativeReaderBridge.openGoogleTranslate({ text: clean, targetLang });
+        return;
+      } catch (err) {
+        console.warn('[TranslationService] Native Google Translate hand-off failed:', err);
+      }
+    }
     if (typeof window !== 'undefined') {
-      window.location.href = nativeUri;
-      setTimeout(() => {
-        window.open(webFallback, '_blank');
-      }, 500);
+      window.open(buildGoogleTranslateWebUrl(clean, targetLang), '_blank');
     }
   }
 

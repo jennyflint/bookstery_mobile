@@ -476,8 +476,16 @@ const handleTranslate = async (text: string) => {
   isTranslationOpen.value = true;
 
   try {
-    const res = await translationService.translateText(trimmed, 'uk');
-    activeTranslationResult.value = res;
+    const { result, handedOff } = await translationService.translateOrHandOff(trimmed, 'uk');
+    activeTranslationResult.value = handedOff
+      ? {
+          sourceText: trimmed,
+          translatedText: t('translation.openedInGoogleTranslate'),
+          sourceLang: 'auto',
+          targetLang: 'uk',
+          error: true,
+        }
+      : result;
   } catch (err) {
     console.error('[Reader] Translation failed:', err);
     activeTranslationResult.value = {

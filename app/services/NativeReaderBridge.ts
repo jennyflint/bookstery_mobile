@@ -39,6 +39,10 @@ export const NativeReaderBridge = registerPlugin<NativeReaderBridgePlugin>('Nati
     async exitApp() {
       // In browser/dev mode, exitApp is a no-op
     },
+    async openGoogleTranslate(options: { text: string; targetLang: string }) {
+      window.open(buildGoogleTranslateWebUrl(options.text, options.targetLang), '_blank');
+      return { openedIn: 'web' as const };
+    },
     async consumePendingOpenFile() {
       return {};
     },
@@ -48,6 +52,12 @@ export const NativeReaderBridge = registerPlugin<NativeReaderBridgePlugin>('Nati
     async removeAllListeners() {},
   }),
 });
+
+/** translate.google.com URL with the text prefilled. */
+export function buildGoogleTranslateWebUrl(text: string, targetLang: string): string {
+  const params = new URLSearchParams({ sl: 'auto', tl: targetLang, text, op: 'translate' });
+  return `https://translate.google.com/?${params.toString()}`;
+}
 
 /** True only inside the Android app build that ships the native plugin. */
 export function isNativeReaderBridgeAvailable(): boolean {

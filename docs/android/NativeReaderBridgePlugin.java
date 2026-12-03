@@ -1,6 +1,7 @@
 package com.bookstery.app;
 
 import android.Manifest;
+import android.content.ActivityNotFoundException;
 import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
@@ -13,9 +14,11 @@ import android.os.Build;
 import android.os.Environment;
 import android.os.ParcelFileDescriptor;
 import android.provider.DocumentsContract;
+import android.provider.OpenableColumns;
 import android.provider.Settings;
 import android.util.Base64;
 import android.view.KeyEvent;
+import android.webkit.MimeTypeMap;
 
 import androidx.core.content.ContextCompat;
 
@@ -141,7 +144,7 @@ public class NativeReaderBridgePlugin extends Plugin {
     public void scanDownloads(final PluginCall call) {
         final List<String> extensions = readExtensions(call.getArray("extensions"));
         final List<String> resolvedExtensions = extensions.isEmpty()
-            ? Arrays.asList(".pdf", ".epub", ".fb2", ".fb2.zip")
+            ? Arrays.asList(".pdf", ".epub", ".fb2", ".fb2.zip", ".mobi", ".azw", ".azw3", ".kf8", ".djvu", ".djv")
             : extensions;
         final Integer requestedDepth = call.getInt("maxDepth", DEFAULT_MAX_DEPTH);
         final int maxDepth = requestedDepth == null ? DEFAULT_MAX_DEPTH : Math.max(0, requestedDepth);
@@ -259,12 +262,42 @@ public class NativeReaderBridgePlugin extends Plugin {
         }
     }
 
+    public static String getMimeType(String fileName) {
+        if (fileName == null) {
+            return "application/octet-stream";
+        }
+        String lower = fileName.toLowerCase(Locale.ROOT);
+        if (lower.endsWith(".pdf")) {
+            return "application/pdf";
+        } else if (lower.endsWith(".epub")) {
+            return "application/epub+zip";
+        } else if (lower.endsWith(".fb2") || lower.endsWith(".fb2.zip")) {
+            return "application/x-fictionbook+xml";
+        } else if (lower.endsWith(".mobi")) {
+            return "application/x-mobipocket-ebook";
+        } else if (lower.endsWith(".azw") || lower.endsWith(".azw3") || lower.endsWith(".kf8")) {
+            return "application/vnd.amazon.ebook";
+        } else if (lower.endsWith(".djvu") || lower.endsWith(".djv")) {
+            return "image/vnd.djvu";
+        }
+        return "application/octet-stream";
+    }
+
+    @PluginMethod
+    public void getMimeType(final PluginCall call) {
+        String fileName = call.getString("fileName");
+        JSObject ret = new JSObject();
+        ret.put("mimeType", getMimeType(fileName));
+        call.resolve(ret);
+    }
+
     private JSObject buildEntry(String uri, String path, String name, String extension, long size, long lastModified) {
         JSObject entry = new JSObject();
         entry.put("uri", uri);
         entry.put("path", path);
         entry.put("name", name);
         entry.put("extension", extension);
+        entry.put("mimeType", getMimeType(name));
         entry.put("size", size);
         entry.put("lastModified", lastModified);
         return entry;
@@ -822,7 +855,205 @@ public class NativeReaderBridgePlugin extends Plugin {
         });
     }
 
+    // ---------------------------------------------------------------------------------------
+    // Google Translate hand-off
+    // ---------------------------------------------------------------------------------------
+
+    private static final String GOOGLE_TRANSLATE_PACKAGE = "com.google.android.apps.translate";
+
+    /**
+     * Opens the Google Translate app with {@code text} already in its input box (share intent).
+     * Falls back to translate.google.com in the browser when the app is not installed.
+     * Resolves with {@code openedIn: "app" | "web"}.
+     */
+    @PluginMethod
+    public void openGoogleTranslate(final PluginCall call) {
+        final String text = call.getString("text", "");
+        final String targetLang = call.getString("targetLang", "uk");
+        if (getActivity() == null) {
+            call.reject("Activity is not available");
+            return;
+        }
+        getActivity().runOnUiThread(() -> {
+            JSObject ret = new JSObject();
+            try {
+                Intent send = new Intent(Intent.ACTION_SEND);
+                send.setType("text/plain");
+                send.putExtra(Intent.EXTRA_TEXT, text);
+                send.setPackage(GOOGLE_TRANSLATE_PACKAGE);
+                send.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                getActivity().startActivity(send);
+                ret.put("openedIn", "app");
+                call.resolve(ret);
+                return;
+            } catch (ActivityNotFoundException notInstalled) {
+                // Google Translate app is missing: use the website instead.
+            } catch (Exception e) {
+                // Any other failure: still try the website.
+            }
+            try {
+                Uri uri = Uri.parse("https://translate.google.com/").buildUpon()
+                    .appendQueryParameter("sl", "auto")
+                    .appendQueryParameter("tl", targetLang)
+                    .appendQueryParameter("text", text)
+                    .appendQueryParameter("op", "translate")
+                    .build();
+                Intent view = new Intent(Intent.ACTION_VIEW, uri);
+                view.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                getActivity().startActivity(view);
+                ret.put("openedIn", "web");
+                call.resolve(ret);
+            } catch (Exception e) {
+                call.reject("Failed to open Google Translate: " + e.getMessage(), e);
+            }
+        });
+    }
+
     public void notifyBackButtonPressed() {
         notifyListeners("backButtonPressed", new JSObject(), true);
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // 7. "Open with" / "Share" intents
+    // ---------------------------------------------------------------------------------------
+
+    /** File delivered by an ACTION_VIEW / ACTION_SEND intent, waiting to be consumed by JS. */
+    private JSObject pendingOpenFile = null;
+
+    @Override
+    public void load() {
+        super.load();
+        if (getActivity() != null) {
+            captureOpenFileIntent(getActivity().getIntent());
+        }
+    }
+
+    @Override
+    protected void handleOnNewIntent(Intent intent) {
+        super.handleOnNewIntent(intent);
+        if (captureOpenFileIntent(intent)) {
+            // Payload is fetched through consumePendingOpenFile so a file is handled exactly once.
+            notifyListeners("openFileRequested", new JSObject(), true);
+        }
+    }
+
+    @PluginMethod
+    public void consumePendingOpenFile(PluginCall call) {
+        JSObject result = new JSObject();
+        synchronized (this) {
+            if (pendingOpenFile != null) {
+                result.put("file", pendingOpenFile);
+                pendingOpenFile = null;
+            }
+        }
+        call.resolve(result);
+    }
+
+    private boolean captureOpenFileIntent(Intent intent) {
+        if (intent == null) {
+            return false;
+        }
+        Uri uri = null;
+        String action = intent.getAction();
+        if (Intent.ACTION_VIEW.equals(action)) {
+            uri = intent.getData();
+        } else if (Intent.ACTION_SEND.equals(action)) {
+            uri = readStreamExtra(intent);
+        }
+        if (uri == null) {
+            return false;
+        }
+
+        JSObject file = describeIncomingUri(uri, intent.getType());
+        synchronized (this) {
+            pendingOpenFile = file;
+        }
+        // Prevent re-importing the same file when the activity is recreated (e.g. rotation).
+        intent.setAction(Intent.ACTION_MAIN);
+        intent.setData(null);
+        intent.removeExtra(Intent.EXTRA_STREAM);
+        return true;
+    }
+
+    @SuppressWarnings("deprecation")
+    private static Uri readStreamExtra(Intent intent) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            return intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri.class);
+        }
+        Object extra = intent.getParcelableExtra(Intent.EXTRA_STREAM);
+        return extra instanceof Uri ? (Uri) extra : null;
+    }
+
+    private JSObject describeIncomingUri(Uri uri, String intentMimeType) {
+        String name = null;
+        long size = -1L;
+        if (ContentResolver.SCHEME_CONTENT.equals(uri.getScheme())) {
+            String[] projection = { OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE };
+            try (Cursor cursor = getContext().getContentResolver().query(uri, projection, null, null, null)) {
+                if (cursor != null && cursor.moveToFirst()) {
+                    if (!cursor.isNull(0)) name = cursor.getString(0);
+                    if (!cursor.isNull(1)) size = cursor.getLong(1);
+                }
+            } catch (RuntimeException ignored) {
+                // Provider without openable columns: fall back to the URI path below.
+            }
+        } else if (ContentResolver.SCHEME_FILE.equals(uri.getScheme()) && uri.getPath() != null) {
+            File local = new File(uri.getPath());
+            size = local.length();
+        }
+        if (name == null || name.isEmpty()) {
+            name = uri.getLastPathSegment();
+        }
+        if (name == null || name.isEmpty()) {
+            name = "book";
+        }
+        name = name.substring(name.lastIndexOf('/') + 1);
+
+        String mimeType = intentMimeType;
+        if (mimeType == null || mimeType.isEmpty() || "*/*".equals(mimeType)) {
+            try {
+                mimeType = getContext().getContentResolver().getType(uri);
+            } catch (RuntimeException ignored) {
+                mimeType = null;
+            }
+        }
+        // Some providers return a display name without an extension; restore it from the MIME type.
+        if (!name.contains(".") && mimeType != null) {
+            String extension = extensionForMimeType(mimeType);
+            if (extension != null) {
+                name = name + "." + extension;
+            }
+        }
+
+        JSObject file = new JSObject();
+        file.put("uri", uri.toString());
+        file.put("name", name);
+        file.put("size", size);
+        file.put("mimeType", mimeType == null ? "" : mimeType);
+        return file;
+    }
+
+    private static String extensionForMimeType(String mimeType) {
+        switch (mimeType.toLowerCase(Locale.ROOT)) {
+            case "application/epub+zip":
+                return "epub";
+            case "application/pdf":
+                return "pdf";
+            case "image/vnd.djvu":
+            case "image/x-djvu":
+            case "image/djvu":
+                return "djvu";
+            case "application/x-mobipocket-ebook":
+                return "mobi";
+            case "application/vnd.amazon.ebook":
+            case "application/vnd.amazon.mobi8-ebook":
+                return "azw3";
+            case "application/x-fictionbook+xml":
+            case "application/x-fictionbook":
+            case "text/fb2+xml":
+                return "fb2";
+            default:
+                return MimeTypeMap.getSingleton().getExtensionFromMimeType(mimeType);
+        }
     }
 }

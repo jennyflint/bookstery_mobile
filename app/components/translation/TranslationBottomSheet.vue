@@ -22,7 +22,7 @@ const isCopied = ref(false);
 
 const handleOpenNativeTranslate = () => {
   if (props.result?.sourceText) {
-    translationService.openGoogleTranslateIntent(
+    void translationService.openInGoogleTranslate(
       props.result.sourceText,
       props.result.targetLang || 'uk',
     );

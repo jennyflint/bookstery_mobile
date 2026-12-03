@@ -1,9 +1,10 @@
 import type {
   ParagraphTranslateFn,
+  ParagraphTranslationFallback,
   ParagraphTranslationLabels,
   ParagraphTranslationPosition,
 } from '../../types';
-import { TranslationRequestError } from './TranslationService';
+import { TranslationRequestError, isTranslationRateLimitError } from './TranslationService';
 
 /** Marker attribute on every node injected into book content (never part of the book itself). */
 export const PARAGRAPH_TRANSLATION_UI_ATTR = 'data-bks-tr-ui';
@@ -105,6 +106,7 @@ export class ParagraphTranslationDecorator {
   private readonly translate: ParagraphTranslateFn;
   private readonly labels: ParagraphTranslationLabels;
   private readonly position: ParagraphTranslationPosition;
+  private readonly fallback: ParagraphTranslationFallback | null;
   private readonly cache = new Map<string, string>();
   private readonly watchedFrameWindows = new Set<Window>();
   private host: HTMLElement | null = null;
@@ -121,10 +123,12 @@ export class ParagraphTranslationDecorator {
     translate: ParagraphTranslateFn,
     labels: ParagraphTranslationLabels,
     position: ParagraphTranslationPosition = 'below',
+    fallback: ParagraphTranslationFallback | null = null,
   ) {
     this.translate = translate;
     this.labels = labels;
     this.position = position;
+    this.fallback = fallback;
   }
 
   /** @param host Non-transformed reader viewport element; the button is positioned inside it. */
@@ -267,6 +271,13 @@ export class ParagraphTranslationDecorator {
     }
     block.style.display = 'block';
     block.dataset.source = text;
+
+    // During the rate-limit cooldown, skip the API and go straight to the translator app.
+    if (!this.cache.has(text) && this.fallback?.isRateLimited()) {
+      await this.openExternally(block, p, text);
+      return;
+    }
+
     block.dataset.state = 'loading';
     setBlockText(block, this.labels.loading);
     this.afterToggle(p);
@@ -282,10 +293,28 @@ export class ParagraphTranslationDecorator {
       block.dataset.state = 'done';
     } catch (err) {
       console.warn('[ParagraphTranslation] Translation failed:', err);
+      if (this.fallback && isTranslationRateLimitError(err)) {
+        this.fallback.markRateLimited();
+        await this.openExternally(block, p, text);
+        return;
+      }
       setBlockText(block, this.describeError(err));
       block.dataset.state = 'error';
     }
     this.afterToggle(p);
+  }
+
+  /** Hands the paragraph over to the Google Translate app/site and explains why in the block. */
+  private async openExternally(block: HTMLElement, p: HTMLElement, text: string): Promise<void> {
+    block.dataset.state = 'external';
+    setBlockText(block, this.labels.openedExternally);
+    this.afterToggle(p);
+    try {
+      await this.fallback?.openExternal(text);
+    } catch (err) {
+      console.warn('[ParagraphTranslation] Opening Google Translate failed:', err);
+      setBlockText(block, this.labels.rateLimited);
+    }
   }
 
   private describeError(err: unknown): string {
@@ -296,9 +325,7 @@ export class ParagraphTranslationDecorator {
     if (isOffline || (err instanceof Error && err.name === 'AbortError')) {
       return this.labels.offline;
     }
-    // While online, a failed fetch (TypeError) is almost always Google's 429 page: it carries
-    // no CORS headers, so the WebView hides the status and reports a generic network error.
-    if (err instanceof TypeError) {
+    if (isTranslationRateLimitError(err)) {
       return this.labels.rateLimited;
     }
     return this.labels.error;

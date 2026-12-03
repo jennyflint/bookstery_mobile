@@ -13,6 +13,7 @@ const labels = {
   error: 'Error',
   rateLimited: 'RateLimited',
   offline: 'Offline',
+  openedExternally: 'OpenedExternally',
   close: 'Close',
 };
 
@@ -157,6 +158,89 @@ describe('ParagraphTranslationDecorator (single floating button)', () => {
     await flush();
     expect(host.querySelector('#b [data-bks-tr-text]')!.textContent).toBe(expected);
     decorator.detach();
+  });
+
+  describe('rate-limit fallback to the Google Translate app', () => {
+    const makeFallback = (rateLimited = false) => {
+      let limited = rateLimited;
+      return {
+        isRateLimited: vi.fn(() => limited),
+        markRateLimited: vi.fn(() => {
+          limited = true;
+        }),
+        openExternal: vi.fn().mockResolvedValue(undefined),
+      };
+    };
+    const clickTranslate = async (): Promise<void> => {
+      host.querySelector<HTMLElement>('[data-testid="paragraph-translate-button"]')!.click();
+      await flush();
+    };
+
+    it('starts the cooldown and opens the translator when Google rate-limits', async () => {
+      const fallback = makeFallback();
+      const translate = vi.fn().mockRejectedValue(new TranslationRequestError(429));
+      const decorator = new ParagraphTranslationDecorator(translate, labels, 'below', fallback);
+      decorator.attach(host);
+      decorator.update();
+
+      await clickTranslate();
+      expect(fallback.markRateLimited).toHaveBeenCalledTimes(1);
+      expect(fallback.openExternal).toHaveBeenCalledWith('Another paragraph that starts on screen.');
+      expect(host.querySelector('#b [data-bks-tr-text]')!.textContent).toBe('OpenedExternally');
+
+      // Next tap during the cooldown never reaches the API.
+      await clickTranslate();
+      expect(translate).toHaveBeenCalledTimes(1);
+      expect(fallback.openExternal).toHaveBeenCalledTimes(2);
+      decorator.detach();
+    });
+
+    it('treats a blocked fetch while online as a rate limit', async () => {
+      const fallback = makeFallback();
+      const decorator = new ParagraphTranslationDecorator(
+        vi.fn().mockRejectedValue(new TypeError('Failed to fetch')),
+        labels,
+        'below',
+        fallback,
+      );
+      decorator.attach(host);
+      decorator.update();
+
+      await clickTranslate();
+      expect(fallback.markRateLimited).toHaveBeenCalled();
+      expect(fallback.openExternal).toHaveBeenCalled();
+      decorator.detach();
+    });
+
+    it('skips the API entirely while the cooldown is active', async () => {
+      const fallback = makeFallback(true);
+      const translate = vi.fn();
+      const decorator = new ParagraphTranslationDecorator(translate, labels, 'below', fallback);
+      decorator.attach(host);
+      decorator.update();
+
+      await clickTranslate();
+      expect(translate).not.toHaveBeenCalled();
+      expect(fallback.openExternal).toHaveBeenCalledTimes(1);
+      decorator.detach();
+    });
+
+    it('does not fall back for other server errors', async () => {
+      const fallback = makeFallback();
+      const decorator = new ParagraphTranslationDecorator(
+        vi.fn().mockRejectedValue(new TranslationRequestError(500)),
+        labels,
+        'below',
+        fallback,
+      );
+      decorator.attach(host);
+      decorator.update();
+
+      await clickTranslate();
+      expect(fallback.openExternal).not.toHaveBeenCalled();
+      expect(host.querySelector('#b [data-bks-tr-text]')!.textContent).toBe('Error (HTTP 500)');
+      decorator.detach();
+    });
   });
 
   it('does not let the button click bubble to reader tap handlers', () => {

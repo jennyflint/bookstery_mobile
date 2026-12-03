@@ -26,7 +26,19 @@ export interface ParagraphTranslationLabels {
   rateLimited: string;
   /** Shown when the device is offline or the request timed out. */
   offline: string;
+  /** Shown when the paragraph was handed over to the external Google Translate app/site. */
+  openedExternally: string;
   close: string;
+}
+
+/** Fallback used when Google's free endpoint rate-limits the app. */
+export interface ParagraphTranslationFallback {
+  /** True while the rate-limit cooldown is active (no API requests should be sent). */
+  isRateLimited(): boolean;
+  /** Starts the cooldown after Google rejected a request. */
+  markRateLimited(): void;
+  /** Copies the text and opens it in the Google Translate app (or website). */
+  openExternal(text: string): Promise<void>;
 }
 
 /** Translates a single paragraph of plain text and resolves with the translated text. */

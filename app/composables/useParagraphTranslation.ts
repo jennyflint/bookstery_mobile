@@ -47,9 +47,15 @@ export function useParagraphTranslation(rootRef: Ref<HTMLElement | null>): void 
         error: t('reader.paragraphTranslateError'),
         rateLimited: t('reader.paragraphTranslateRateLimited'),
         offline: t('reader.paragraphTranslateOffline'),
+        openedExternally: t('reader.paragraphTranslateOpenedExternally'),
         close: t('reader.paragraphTranslateClose'),
       },
       settingsStore.paragraphTranslationPosition,
+      {
+        isRateLimited: () => translationService.isRateLimited(),
+        markRateLimited: () => translationService.markRateLimited(),
+        openExternal: (text: string) => translationService.openInGoogleTranslate(text, TARGET_LANGUAGE),
+      },
     );
     decorator.attach(root);
   };
