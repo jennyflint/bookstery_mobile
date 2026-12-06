@@ -63,6 +63,7 @@ const {
   nextPage,
   prevPage,
   goToLocator,
+  goToHighlight,
   goToPage,
   setPaginationMode,
   applyTheme,
@@ -792,7 +793,7 @@ defineExpose({
 
     <HighlightNoteModal />
 
-    <BookNotesDrawer @navigate="goToLocator" />
+    <BookNotesDrawer @navigate="goToHighlight" />
 
     <QuoteCardModal />
 

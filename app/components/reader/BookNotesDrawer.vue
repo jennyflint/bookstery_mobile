@@ -4,7 +4,7 @@ import { useHighlightStore } from '../../stores/highlightStore';
 import { HIGHLIGHT_COLORS, type HighlightColor, type HighlightRecord } from '../../types';
 
 const emit = defineEmits<{
-  (e: 'navigate', locator: string): void;
+  (e: 'navigate', highlight: HighlightRecord): void;
 }>();
 
 const { t } = useI18n();
@@ -22,8 +22,8 @@ const handleSelectFilter = (color: HighlightColor | null) => {
 };
 
 const handleNavigate = (hl: HighlightRecord) => {
-  emit('navigate', hl.locator);
   highlightStore.closeNotesDrawer();
+  emit('navigate', hl);
 };
 
 const handleEditNote = (hl: HighlightRecord) => {
@@ -160,11 +160,15 @@ const handleClose = () => {
           v-for="hl in highlightStore.filteredHighlights"
           :key="hl.id"
           data-testid="highlight-item"
-          class="p-4 rounded-2xl bg-white border border-zinc-200/80 hover:border-zinc-300 shadow-sm transition-all flex flex-col gap-2.5 relative group"
+          role="button"
+          tabindex="0"
+          class="p-4 rounded-2xl bg-white border border-zinc-200/80 hover:border-zinc-300 active:scale-[0.99] shadow-sm transition-all flex flex-col gap-2.5 relative group cursor-pointer"
           :style="{
             borderLeftWidth: '5px',
             borderLeftColor: HIGHLIGHT_COLORS[hl.color].border,
           }"
+          @click="handleNavigate(hl)"
+          @keydown.enter.prevent="handleNavigate(hl)"
         >
           <div class="flex items-center justify-between text-[11px] font-semibold text-zinc-400">
             <span class="truncate max-w-[200px]">{{ hl.locator }}</span>
@@ -180,8 +184,7 @@ const handleClose = () => {
           </div>
 
           <blockquote
-            class="text-xs font-serif italic text-zinc-800 leading-relaxed cursor-pointer hover:text-emerald-800 transition-colors"
-            @click="handleNavigate(hl)"
+            class="text-xs font-serif italic text-zinc-800 leading-relaxed group-hover:text-emerald-800 transition-colors"
           >
             “{{ hl.selected_text }}”
           </blockquote>
@@ -196,7 +199,7 @@ const handleClose = () => {
             {{ hl.note }}
           </div>
 
-          <div class="flex items-center justify-end gap-1 pt-1 border-t border-zinc-100">
+          <div class="flex items-center justify-end gap-1 pt-1 border-t border-zinc-100" @click.stop @keydown.enter.stop>
             <button
               type="button"
               class="p-1.5 rounded-lg text-zinc-500 hover:text-emerald-700 hover:bg-emerald-50 active:scale-95 transition-all text-xs flex items-center gap-1 font-semibold"

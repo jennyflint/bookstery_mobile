@@ -458,6 +458,47 @@ export class Fb2Engine extends BaseEngine {
     this.onLocationChange?.(this.location);
   }
 
+  override async goToHighlight(highlight: HighlightRecord): Promise<void> {
+    const scrollContainer = this.scrollContainer;
+    if (!scrollContainer) return;
+
+    // Prefer the rendered highlight mark, then the source block, then the stored locator.
+    let target: HTMLElement | null = scrollContainer.querySelector<HTMLElement>(
+      `[data-highlight-id="${CSS.escape(highlight.id)}"]`,
+    );
+    if (!target && highlight.blockId) {
+      const blockId = highlight.blockId;
+      target =
+        this.paragraphElements.find(
+          (p) =>
+            p.getAttribute('data-block-id') === blockId ||
+            p.getAttribute('data-message-id') === blockId ||
+            p.id === blockId,
+        ) ?? null;
+    }
+
+    if (!target) {
+      await super.goToHighlight(highlight);
+      return;
+    }
+
+    const containerRect = scrollContainer.getBoundingClientRect();
+    const targetRect = target.getBoundingClientRect();
+    const offsetWithin = targetRect.top - containerRect.top + scrollContainer.scrollTop;
+    const viewport = scrollContainer.clientHeight || window.innerHeight || 600;
+    const topOffset = Math.max(0, offsetWithin - viewport / 3);
+    if (typeof scrollContainer.scrollTo === 'function') {
+      scrollContainer.scrollTo({ top: topOffset, behavior: 'auto' });
+    }
+    scrollContainer.scrollTop = topOffset;
+
+    const paragraph = this.paragraphElements.find((p) => p === target || p.contains(target));
+    if (paragraph) {
+      this.currentParagraphIndex = this.paragraphElements.indexOf(paragraph);
+    }
+    this.updateLocationOnScroll();
+  }
+
   async goTo(locator: string): Promise<void> {
     if (!this.scrollContainer || !locator) {
       return;

@@ -79,6 +79,8 @@ export interface ReaderEngineInterface {
     initialLocator?: string,
   ): Promise<void>;
   goTo(locator: string): Promise<void>;
+  /** Navigates to the exact position of a saved highlight (falls back to its locator). */
+  goToHighlight?(highlight: HighlightRecord): Promise<void>;
   next(): Promise<void>;
   prev(): Promise<void>;
   getCurrentLocation(): ReaderLocation;

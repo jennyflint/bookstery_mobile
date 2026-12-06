@@ -4,7 +4,7 @@ import { EpubEngine } from '../services/engines/EpubEngine';
 import { Fb2Engine } from '../services/engines/Fb2Engine';
 import { MobiEngine } from '../services/engines/MobiEngine';
 import { DjvuEngine } from '../services/engines/DjvuEngine';
-import type { ReaderEngineInterface, BookRecord, ReaderPaginationMode } from '../types';
+import type { ReaderEngineInterface, BookRecord, ReaderPaginationMode, HighlightRecord } from '../types';
 import { useReaderStore } from '../stores/readerStore';
 import { useLibraryStore } from '../stores/libraryStore';
 import { useBookSync } from './useBookSync';
@@ -168,13 +168,15 @@ export function useReader() {
     }
   };
 
-  const goToLocator = async (locator: string): Promise<void> => {
+  const navigateWithEngine = async (
+    navigate: (engine: ReaderEngineInterface) => Promise<void>,
+  ): Promise<void> => {
     if (!activeEngine.value) return;
     clearSelection();
     resetZoom();
     readerStore.setRendering(true);
     try {
-      await activeEngine.value.goTo(locator);
+      await navigate(activeEngine.value);
       const location = activeEngine.value.getCurrentLocation();
       readerStore.updateLocation(location);
       if (readerStore.currentBook) {
@@ -192,6 +194,17 @@ export function useReader() {
     } finally {
       readerStore.setRendering(false);
     }
+  };
+
+  const goToLocator = async (locator: string): Promise<void> => {
+    await navigateWithEngine((engine) => engine.goTo(locator));
+  };
+
+  /** Jumps to the exact place of a saved highlight / note. */
+  const goToHighlight = async (highlight: HighlightRecord): Promise<void> => {
+    await navigateWithEngine((engine) =>
+      engine.goToHighlight ? engine.goToHighlight(highlight) : engine.goTo(highlight.locator),
+    );
   };
 
   const goToPage = async (page: number): Promise<void> => {
@@ -225,6 +238,7 @@ export function useReader() {
     nextPage,
     prevPage,
     goToLocator,
+    goToHighlight,
     goToPage,
     setPaginationMode,
     applyTheme,

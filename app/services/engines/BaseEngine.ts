@@ -31,6 +31,33 @@ export abstract class BaseEngine implements ReaderEngineInterface {
     initialLocator?: string,
   ): Promise<void>;
   abstract goTo(locator: string): Promise<void>;
+
+  /** Default highlight navigation: resolve the stored locator and delegate to goTo(). */
+  async goToHighlight(highlight: HighlightRecord): Promise<void> {
+    const locator = BaseEngine.resolveHighlightLocator(highlight.locator);
+    if (locator) {
+      await this.goTo(locator);
+    }
+  }
+
+  /** Unwraps JSON-encoded locators (e.g. PDF `{ page, rects }`) into a plain navigable locator. */
+  protected static resolveHighlightLocator(locator: string | null | undefined): string {
+    if (!locator) return '';
+    const trimmed = locator.trim();
+    if (trimmed.startsWith('{')) {
+      try {
+        const parsed: unknown = JSON.parse(trimmed);
+        if (parsed && typeof parsed === 'object') {
+          const record = parsed as { page?: unknown; locator?: unknown };
+          if (typeof record.page === 'number') return String(record.page);
+          if (typeof record.locator === 'string') return record.locator;
+        }
+      } catch {
+        // Not JSON - use the raw value below.
+      }
+    }
+    return trimmed;
+  }
   abstract next(): Promise<void>;
   abstract prev(): Promise<void>;
 
