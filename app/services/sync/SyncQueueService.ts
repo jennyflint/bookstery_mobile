@@ -4,7 +4,14 @@ import { SqliteService } from '../database/SqliteService';
 import { GoogleAuthService } from '../auth/GoogleAuthService';
 import { GoogleDriveFolderService } from '../drive/GoogleDriveFolderService';
 import { SyncConflictResolver } from './SyncConflictResolver';
-import type { SyncQueueItem, BookProgressRecord } from '../../types';
+import type {
+  SyncQueueItem,
+  BookProgressRecord,
+  RemoteProgressUpdate,
+  SyncRunResult,
+} from '../../types';
+
+type RemoteProgressListener = (update: RemoteProgressUpdate) => void;
 
 export class SyncQueueService {
   private static instance: SyncQueueService | null = null;
@@ -17,6 +24,8 @@ export class SyncQueueService {
   private networkListenerHandle: { remove: () => void } | null = null;
   private appStateListenerHandle: { remove: () => void } | null = null;
   private isInitialized: boolean = false;
+  private currentRun: Promise<SyncRunResult> | null = null;
+  private remoteProgressListeners = new Set<RemoteProgressListener>();
 
   constructor(
     sqliteService?: SqliteService,
@@ -134,96 +143,114 @@ export class SyncQueueService {
     await this.sqliteService.updateSyncQueueStatus(id, 'failed');
   }
 
-  async processQueue(options?: { immediate?: boolean }): Promise<void> {
+  /**
+   * Subscribes to remote positions written into SQLite by sync, so in-memory stores
+   * (library list, open reader) can be refreshed. Returns an unsubscribe function.
+   */
+  onRemoteProgressApplied(listener: RemoteProgressListener): () => void {
+    this.remoteProgressListeners.add(listener);
+    return () => {
+      this.remoteProgressListeners.delete(listener);
+    };
+  }
+
+  private notifyRemoteProgressApplied(update: RemoteProgressUpdate): void {
+    for (const listener of this.remoteProgressListeners) {
+      try {
+        listener(update);
+      } catch (err) {
+        console.warn('[SyncQueueService] Remote progress listener failed:', err);
+      }
+    }
+  }
+
+  async processQueue(options?: { immediate?: boolean }): Promise<SyncRunResult> {
     if (options?.immediate) {
       this.cancelDebounce();
     }
 
-    if (this.isProcessing) {
-      return;
+    if (this.currentRun) {
+      if (!options?.immediate) {
+        return this.currentRun;
+      }
+      // An explicit sync must include items queued after the running pass read the queue.
+      await this.currentRun.catch(() => 'failed' as const);
     }
 
     if (!this.authService.isAuthenticated()) {
-      return;
+      return 'skipped';
     }
 
     if (!this.isOnline) {
-      return;
+      return 'skipped';
     }
 
+    const run = this.runQueue();
+    this.currentRun = run;
     this.isProcessing = true;
-
     try {
-      let accessToken: string;
-      try {
-        accessToken = await this.authService.getAccessToken();
-      } catch {
-        return;
+      return await run;
+    } finally {
+      if (this.currentRun === run) {
+        this.currentRun = null;
+        this.isProcessing = false;
       }
+    }
+  }
 
-      let folderId: string;
-      try {
-        folderId = await this.folderService.ensureStorageFolder(accessToken);
-      } catch {
-        return;
-      }
+  private async runQueue(): Promise<SyncRunResult> {
+    let accessToken: string;
+    try {
+      accessToken = await this.authService.getAccessToken();
+    } catch (err) {
+      console.warn('[SyncQueueService] Failed to obtain access token:', err);
+      return 'failed';
+    }
 
-      const pendingItems = await this.peekPending();
-      if (pendingItems.length > 0) {
-        for (const item of pendingItems) {
-          if (!item.id) {
-            continue;
-          }
+    let folderId: string;
+    try {
+      folderId = await this.folderService.ensureStorageFolder(accessToken);
+    } catch (err) {
+      console.warn('[SyncQueueService] Failed to resolve Drive storage folder:', err);
+      return 'failed';
+    }
 
-          await this.sqliteService.updateSyncQueueStatus(item.id, 'processing');
+    let hasFailures = false;
 
-          try {
-            const remote = await this.folderService.fetchBookProgress(
-              folderId,
-              item.book_id,
-              accessToken,
+    await this.sqliteService.requeueUnsyncedItems();
+    const pendingItems = await this.peekPending();
+    if (pendingItems.length > 0) {
+      for (const item of pendingItems) {
+        if (!item.id) {
+          continue;
+        }
+
+        await this.sqliteService.updateSyncQueueStatus(item.id, 'processing');
+
+        try {
+          const remote = await this.folderService.fetchBookProgress(
+            folderId,
+            item.book_id,
+            accessToken,
+          );
+
+          const localBook = await this.sqliteService.getBookById(item.book_id);
+
+          if (remote) {
+            const conflictResult = SyncConflictResolver.resolve(
+              {
+                locator: item.locator,
+                progress_percentage: item.progress_percentage,
+                updated_at: item.updated_at,
+              },
+              {
+                locator: remote.locator,
+                progress_percentage: remote.progressPercentage,
+                updated_at: remote.updatedAt,
+              },
             );
 
-            const localBook = await this.sqliteService.getBookById(item.book_id);
-
-            if (remote) {
-              const conflictResult = SyncConflictResolver.resolve(
-                {
-                  locator: item.locator,
-                  progress_percentage: item.progress_percentage,
-                  updated_at: item.updated_at,
-                },
-                {
-                  locator: remote.locator,
-                  progress_percentage: remote.progressPercentage,
-                  updated_at: remote.updatedAt,
-                },
-              );
-
-              if (conflictResult.source === 'local') {
-                const payload: BookProgressRecord = {
-                  bookId: item.book_id,
-                  locator: item.locator,
-                  progressPercentage: item.progress_percentage,
-                  updatedAt: item.updated_at,
-                  title: localBook?.title,
-                  fileSize: localBook?.file_size,
-                };
-                await this.folderService.uploadBookProgress(
-                  folderId,
-                  item.book_id,
-                  payload,
-                  accessToken,
-                );
-              } else {
-                await this.sqliteService.updateReadingPosition(
-                  item.book_id,
-                  conflictResult.winnerLocator,
-                  conflictResult.winnerPercentage,
-                  conflictResult.winnerUpdatedAt,
-                );
-              }
-            } else {
+            if (conflictResult.source === 'local') {
               const payload: BookProgressRecord = {
                 bookId: item.book_id,
                 locator: item.locator,
@@ -238,33 +265,63 @@ export class SyncQueueService {
                 payload,
                 accessToken,
               );
+            } else {
+              await this.sqliteService.updateReadingPosition(
+                item.book_id,
+                conflictResult.winnerLocator,
+                conflictResult.winnerPercentage,
+                conflictResult.winnerUpdatedAt,
+              );
+              this.notifyRemoteProgressApplied({
+                bookId: item.book_id,
+                locator: conflictResult.winnerLocator,
+                progressPercentage: conflictResult.winnerPercentage,
+                updatedAt: conflictResult.winnerUpdatedAt,
+              });
             }
-
-            await this.markSynced(item.id);
-
-            await new Promise((resolve) => setTimeout(resolve, 100));
-          } catch {
-            await this.markFailed(item.id);
+          } else {
+            const payload: BookProgressRecord = {
+              bookId: item.book_id,
+              locator: item.locator,
+              progressPercentage: item.progress_percentage,
+              updatedAt: item.updated_at,
+              title: localBook?.title,
+              fileSize: localBook?.file_size,
+            };
+            await this.folderService.uploadBookProgress(
+              folderId,
+              item.book_id,
+              payload,
+              accessToken,
+            );
           }
+
+          await this.markSynced(item.id);
+
+          await new Promise((resolve) => setTimeout(resolve, 100));
+        } catch (err) {
+          console.warn('[SyncQueueService] Failed to sync item:', item.book_id, err);
+          hasFailures = true;
+          await this.markFailed(item.id);
         }
-
-        await this.sqliteService.clearSyncedQueue();
       }
 
-      await this.pullRemoteProgress(folderId, accessToken);
-
-      const session = await this.sqliteService.getUserSession();
-      if (session) {
-        await this.sqliteService.saveUserSession({
-          email: session.email,
-          display_name: session.display_name,
-          last_sync_at: Date.now(),
-          drive_folder_id: folderId,
-        });
-      }
-    } finally {
-      this.isProcessing = false;
+      await this.sqliteService.clearSyncedQueue();
     }
+
+    await this.pullRemoteProgress(folderId, accessToken);
+
+    const session = await this.sqliteService.getUserSession();
+    if (session) {
+      await this.sqliteService.saveUserSession({
+        email: session.email,
+        display_name: session.display_name,
+        last_sync_at: Date.now(),
+        drive_folder_id: folderId,
+      });
+    }
+
+    return hasFailures ? 'failed' : 'synced';
   }
 
   async pullRemoteProgress(folderId: string, accessToken: string): Promise<number> {
@@ -330,6 +387,12 @@ export class SyncQueueService {
             book.progress_percentage = remote.progressPercentage;
             book.updated_at = remote.updatedAt;
             updatedCount++;
+            this.notifyRemoteProgressApplied({
+              bookId: book.id,
+              locator: remote.locator,
+              progressPercentage: remote.progressPercentage,
+              updatedAt: remote.updatedAt,
+            });
           }
         }
       }
@@ -411,6 +474,12 @@ export class SyncQueueService {
           remote.progressPercentage,
           remote.updatedAt,
         );
+        this.notifyRemoteProgressApplied({
+          bookId,
+          locator: remote.locator,
+          progressPercentage: remote.progressPercentage,
+          updatedAt: remote.updatedAt,
+        });
       }
 
       return {
@@ -424,8 +493,12 @@ export class SyncQueueService {
     }
   }
 
+  /** Runs a sync pass immediately; rejects when the pass could not sync everything. */
   async flushPending(): Promise<void> {
-    await this.processQueue({ immediate: true });
+    const result = await this.processQueue({ immediate: true });
+    if (result === 'failed') {
+      throw new Error('Sync failed');
+    }
   }
 
   getIsOnline(): boolean {

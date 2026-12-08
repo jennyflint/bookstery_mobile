@@ -567,7 +567,7 @@ export class EpubEngine extends BaseEngine {
     }
   }
 
-  getCurrentLocation(): ReaderLocation {
+  override getCurrentLocation(): ReaderLocation {
     return {
       locator: this.currentCfi || '',
       currentPage: this.currentPage,
@@ -577,7 +577,7 @@ export class EpubEngine extends BaseEngine {
     };
   }
 
-  async setPaginationMode(mode: ReaderPaginationMode): Promise<void> {
+  override async setPaginationMode(mode: ReaderPaginationMode): Promise<void> {
     const normalized = mode === 'buttons' ? 'paginated' : mode;
     if (this.paginationMode === normalized) return;
     this.paginationMode = normalized;

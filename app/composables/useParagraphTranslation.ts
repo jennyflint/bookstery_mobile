@@ -1,9 +1,10 @@
 import { onUnmounted, watch, type Ref } from 'vue';
 import { useSettingsStore } from '../stores/useSettingsStore';
+import { useAiStore } from '../stores/aiStore';
 import { TranslationService } from '../services/translation/TranslationService';
 import { ParagraphTranslationDecorator } from '../services/translation/ParagraphTranslationDecorator';
 
-const TARGET_LANGUAGE = 'uk';
+const DEFAULT_TARGET_LANGUAGE = 'uk';
 
 /**
  * Shows a floating Google Translate button next to the paragraph being read inside the given
@@ -11,6 +12,9 @@ const TARGET_LANGUAGE = 'uk';
  */
 export function useParagraphTranslation(rootRef: Ref<HTMLElement | null>): void {
   const settingsStore = useSettingsStore();
+  const aiStore = useAiStore();
+  /** Translation target chosen in settings (shared with the selection translator). */
+  const targetLanguage = (): string => aiStore.settings.target_language || DEFAULT_TARGET_LANGUAGE;
   const { t, locale } = useI18n();
   const translationService = TranslationService.getInstance();
   let decorator: ParagraphTranslationDecorator | null = null;
@@ -37,7 +41,7 @@ export function useParagraphTranslation(rootRef: Ref<HTMLElement | null>): void 
   const startDecorator = (root: HTMLElement): void => {
     decorator = new ParagraphTranslationDecorator(
       async (text: string) => {
-        const result = await translationService.translateText(text, TARGET_LANGUAGE);
+        const result = await translationService.translateText(text, targetLanguage());
         return result.translatedText;
       },
       {
@@ -54,7 +58,7 @@ export function useParagraphTranslation(rootRef: Ref<HTMLElement | null>): void 
       {
         isRateLimited: () => translationService.isRateLimited(),
         markRateLimited: () => translationService.markRateLimited(),
-        openExternal: (text: string) => translationService.openInGoogleTranslate(text, TARGET_LANGUAGE),
+        openExternal: (text: string) => translationService.openInGoogleTranslate(text, targetLanguage()),
       },
     );
     decorator.attach(root);
@@ -66,6 +70,8 @@ export function useParagraphTranslation(rootRef: Ref<HTMLElement | null>): void 
       () => settingsStore.paragraphTranslationPosition,
       rootRef,
       locale,
+      // Restart on target change: the decorator caches translations per paragraph text.
+      () => aiStore.settings.target_language,
     ],
     () => {
       stop();

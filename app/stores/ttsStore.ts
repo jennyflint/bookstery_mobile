@@ -5,6 +5,7 @@ import { TextToSpeech } from '../services/tts/TextToSpeechAdapter';
 import { KeepAwake } from '@capacitor-community/keep-awake';
 import type { TtsSentence, TtsVoice } from '../types';
 import { segmentIntoSentences, detectLanguage } from '../utils/ttsSegmenter';
+import { useSettingsStore } from './useSettingsStore';
 
 export const TTS_RATES = [0.75, 1.0, 1.25, 1.5, 2.0] as const;
 
@@ -381,6 +382,24 @@ export const useTtsStore = defineStore('tts', () => {
     runPlaybackLoop(token);
   };
 
+  /**
+   * Lets the screen sleep again once TTS no longer needs it, unless the reader is open with
+   * the "keep screen awake" setting on (TTS must not override that user preference).
+   */
+  const releaseKeepAwake = async (): Promise<void> => {
+    try {
+      const settingsStore = useSettingsStore();
+      if (settingsStore.isReaderActive && settingsStore.keepScreenAwake) {
+        return;
+      }
+    } catch {
+      // Settings store unavailable: fall through and release the wake lock.
+    }
+    try {
+      await KeepAwake.allowSleep();
+    } catch {}
+  };
+
   const pause = async (): Promise<void> => {
     if (!isPlaying.value) return;
 
@@ -389,9 +408,7 @@ export const useTtsStore = defineStore('tts', () => {
     isPlaying.value = false;
     isPaused.value = true;
 
-    try {
-      await KeepAwake.allowSleep();
-    } catch {}
+    await releaseKeepAwake();
   };
 
   const resume = async (): Promise<void> => {
@@ -423,9 +440,7 @@ export const useTtsStore = defineStore('tts', () => {
     currentIndex.value = 0;
     onPageFinishedCallback = null;
 
-    try {
-      await KeepAwake.allowSleep();
-    } catch {}
+    await releaseKeepAwake();
   };
 
   const nextSentence = async (): Promise<void> => {

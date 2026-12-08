@@ -119,6 +119,12 @@ export function useTextSelection() {
     detail.startOffset = startOffset;
     detail.endOffset = endOffset;
 
+    // FB2 / MOBI paragraphs are addressable locators themselves: anchor the selection to the
+    // paragraph that contains it instead of the paragraph at the top of the viewport.
+    if (blockId && /^(fb2|mobi)-p-\d+$/.test(blockId)) {
+      detail.locator = blockId;
+    }
+
     return detail;
   };
 

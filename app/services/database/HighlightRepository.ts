@@ -2,6 +2,7 @@ import { SqliteService } from './SqliteService';
 import type {
   CreateHighlightInput,
   HighlightColor,
+  HighlightDbRow,
   HighlightRecord,
 } from '../../types';
 
@@ -39,6 +40,26 @@ function generateUuid(): string {
     const value = char === 'x' ? random : (random & 0x3) | 0x8;
     return value.toString(16);
   });
+}
+
+/** Maps snake_case SQLite position columns onto the camelCase record fields. */
+function fromDbRow(row: HighlightDbRow): HighlightRecord {
+  const {
+    block_id: blockIdColumn,
+    part_type: partTypeColumn,
+    start_offset: startOffsetColumn,
+    end_offset: endOffsetColumn,
+    context_sentence: contextSentenceColumn,
+    ...record
+  } = row;
+  return {
+    ...record,
+    blockId: record.blockId ?? blockIdColumn ?? undefined,
+    partType: record.partType ?? partTypeColumn ?? undefined,
+    startOffset: record.startOffset ?? startOffsetColumn ?? undefined,
+    endOffset: record.endOffset ?? endOffsetColumn ?? undefined,
+    contextSentence: record.contextSentence ?? contextSentenceColumn ?? undefined,
+  };
 }
 
 function hydrateHighlight(row: HighlightRecord): HighlightRecord {
@@ -103,8 +124,8 @@ export class HighlightRepository {
 
     if (this.sqliteService.isNativePlatform()) {
       const query = `
-        INSERT INTO highlights (id, book_id, format, locator, selected_text, color, note, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
+        INSERT INTO highlights (id, book_id, format, locator, selected_text, color, note, created_at, updated_at, block_id, part_type, start_offset, end_offset, context_sentence)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
       `;
       await this.sqliteService.runSql(query, [
         highlight.id,
@@ -116,6 +137,11 @@ export class HighlightRepository {
         highlight.note,
         highlight.created_at,
         highlight.updated_at,
+        highlight.blockId ?? null,
+        highlight.partType ?? null,
+        highlight.startOffset ?? null,
+        highlight.endOffset ?? null,
+        highlight.contextSentence ?? null,
       ]);
       return highlight;
     }
@@ -135,8 +161,8 @@ export class HighlightRepository {
         WHERE book_id = ?
         ORDER BY created_at DESC;
       `;
-      const rows = await this.sqliteService.querySql<HighlightRecord>(query, [bookId]);
-      return rows.map(hydrateHighlight);
+      const rows = await this.sqliteService.querySql<HighlightDbRow>(query, [bookId]);
+      return rows.map((row) => hydrateHighlight(fromDbRow(row)));
     }
 
     const items = readStorage<HighlightRecord[]>(STORAGE_KEYS.HIGHLIGHTS, []);
@@ -150,11 +176,11 @@ export class HighlightRepository {
     await this.sqliteService.init();
 
     if (this.sqliteService.isNativePlatform()) {
-      const rows = await this.sqliteService.querySql<HighlightRecord>(
+      const rows = await this.sqliteService.querySql<HighlightDbRow>(
         'SELECT * FROM highlights WHERE id = ?;',
         [id],
       );
-      return rows.length > 0 ? hydrateHighlight(rows[0]) : null;
+      return rows.length > 0 ? hydrateHighlight(fromDbRow(rows[0])) : null;
     }
 
     const items = readStorage<HighlightRecord[]>(STORAGE_KEYS.HIGHLIGHTS, []);

@@ -1,3 +1,4 @@
+import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist';
 import type { HighlightRecord } from './highlight';
 
 export * from './auth';
@@ -84,6 +85,10 @@ export interface ReaderEngineInterface {
   next(): Promise<void>;
   prev(): Promise<void>;
   getCurrentLocation(): ReaderLocation;
+  /** PDF only: loaded pdf.js document (used by the reflow view). */
+  getPdfDocument?(): PDFDocumentProxy | null;
+  /** PDF only: pdf.js page proxy for a 1-based page number. */
+  getPageProxy?(page: number): Promise<PDFPageProxy | null>;
   setPaginationMode?(mode: ReaderPaginationMode): void | Promise<void>;
   applyTheme?(colors: { bg: string; text: string }): void;
   setFontSize?(size: number): void | Promise<void>;

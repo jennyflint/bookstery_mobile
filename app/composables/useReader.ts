@@ -95,6 +95,18 @@ export function useReader() {
           );
         }
       };
+    } catch (err) {
+      // Do not keep a half-initialised engine around: it holds DOM listeners and timers.
+      if (activeEngine.value) {
+        try {
+          activeEngine.value.destroy();
+        } catch (destroyErr) {
+          console.warn('[useReader] Failed to destroy engine after open error:', destroyErr);
+        }
+        activeEngine.value = null;
+      }
+      readerStore.registerPageNavigator(null);
+      throw err;
     } finally {
       readerStore.setRendering(false);
     }

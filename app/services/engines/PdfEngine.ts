@@ -1,5 +1,4 @@
 import * as pdfjsLib from 'pdfjs-dist';
-// @ts-expect-error Vite URL import for pdf.worker
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.js?url';
 import { BaseEngine } from './BaseEngine';
 import { PinchZoomController } from './PinchZoomController';
@@ -517,7 +516,7 @@ export class PdfEngine extends BaseEngine {
     }
   }
 
-  async setPaginationMode(mode: ReaderPaginationMode): Promise<void> {
+  override async setPaginationMode(mode: ReaderPaginationMode): Promise<void> {
     if (this.paginationMode === mode && this.container?.children.length) {
       return;
     }
@@ -614,7 +613,7 @@ export class PdfEngine extends BaseEngine {
     }
   }
 
-  getCurrentLocation(): ReaderLocation {
+  override getCurrentLocation(): ReaderLocation {
     const percentage =
       this.totalPagesCount > 0
         ? Number(((this.currentPageNumber / this.totalPagesCount) * 100).toFixed(2))

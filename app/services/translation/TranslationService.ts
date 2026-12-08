@@ -22,16 +22,20 @@ export class TranslationRequestError extends Error {
 export const TRANSLATION_RATE_LIMIT_COOLDOWN_MS = 5 * 60 * 1000;
 const RATE_LIMIT_STORAGE_KEY = 'bookstery_translation_rate_limited_until';
 
+/** Messages browsers use for a fetch() that failed at the network / CORS level. */
+const FETCH_FAILURE_MESSAGE = /failed to fetch|load failed|networkerror|network request failed/i;
+
 /**
  * True when an error means Google rate-limited us. A 429 page has no CORS headers, so in the
  * WebView it usually surfaces as a generic fetch TypeError while the device is online.
+ * Other TypeErrors (programming errors) are not treated as rate limits.
  */
 export function isTranslationRateLimitError(err: unknown): boolean {
   if (err instanceof TranslationRequestError) {
     return err.status === 429;
   }
   const isOnline = typeof navigator === 'undefined' || navigator.onLine !== false;
-  return err instanceof TypeError && isOnline;
+  return err instanceof TypeError && FETCH_FAILURE_MESSAGE.test(err.message) && isOnline;
 }
 
 export class TranslationService {

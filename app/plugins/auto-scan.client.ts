@@ -6,7 +6,7 @@ import { useScannerStore } from '../stores/scannerStore';
  * Downloads folder on native) when the app is cold-started.
  * Resuming the app from background intentionally does NOT trigger a scan.
  */
-export default defineNuxtPlugin((nuxtApp: { hook: (name: string, cb: () => void) => void }) => {
+export default defineNuxtPlugin((nuxtApp) => {
   let startupScanTriggered = false;
 
   nuxtApp.hook('app:mounted', () => {

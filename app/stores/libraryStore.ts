@@ -9,7 +9,7 @@ import {
   toWebViewUrl,
 } from '../services/NativeReaderBridge';
 import { loadBookBytesNative, resolveStoredBookUri } from '../services/BookFileLoader';
-import type { AddBookResult, BookFormat, BookRecord } from '../types';
+import type { AddBookResult, BookFormat, BookRecord, RemoteProgressUpdate } from '../types';
 
 function sortLibraryBooks(books: BookRecord[]): BookRecord[] {
   return [...books].sort((a, b) => {
@@ -151,6 +151,7 @@ export const useLibraryStore = defineStore('library', {
       title?: string;
       author?: string | null;
       file_path?: string;
+      file_size?: number | null;
     }): BookRecord | null {
       const candidateTitle = candidate.title?.trim().toLowerCase();
       const candidateAuthor = candidate.author?.trim().toLowerCase() || null;
@@ -160,6 +161,17 @@ export const useLibraryStore = defineStore('library', {
       const candidateFileName = candidateNormPath
         ? candidateNormPath.split('/').pop()?.toLowerCase()
         : undefined;
+      const candidateSize =
+        typeof candidate.file_size === 'number' && candidate.file_size > 0
+          ? candidate.file_size
+          : null;
+      // Name / title matches are heuristics: two files with the same name but a different
+      // size (e.g. "1.pdf" in two folders) are different books.
+      const hasSizeConflict = (existing: BookRecord): boolean =>
+        candidateSize !== null &&
+        typeof existing.file_size === 'number' &&
+        existing.file_size > 0 &&
+        existing.file_size !== candidateSize;
 
       for (const existing of this.books) {
         if (candidate.id && existing.id === candidate.id) {
@@ -176,6 +188,10 @@ export const useLibraryStore = defineStore('library', {
 
         if (candidate.file_path && existing.file_path === candidate.file_path) {
           return existing;
+        }
+
+        if (hasSizeConflict(existing)) {
+          continue;
         }
 
         if (candidateFileName) {
@@ -206,6 +222,7 @@ export const useLibraryStore = defineStore('library', {
       title?: string;
       author?: string | null;
       file_path?: string;
+      file_size?: number | null;
     }): boolean {
       return this.findDuplicate(candidate) !== null;
     },
@@ -281,6 +298,16 @@ export const useLibraryStore = defineStore('library', {
         target.last_read_at = Date.now();
         target.updated_at = Date.now();
       }
+    },
+    /** Mirrors a reading position that sync already stored in SQLite into the in-memory list. */
+    applyRemoteProgress(update: RemoteProgressUpdate): void {
+      const target = this.books.find((b) => b.id === update.bookId);
+      if (!target) {
+        return;
+      }
+      target.locator = update.locator;
+      target.progress_percentage = update.progressPercentage;
+      target.updated_at = update.updatedAt;
     },
     async updateCover(bookId: string, coverPath: string | null): Promise<void> {
       const sqlite = SqliteService.getInstance();

@@ -39,6 +39,12 @@ export default defineNuxtConfig({
   },
   typescript: {
     strict: true,
+    tsConfig: {
+      compilerOptions: {
+        // The codebase predates Nuxt 4's default; index access is guarded explicitly instead.
+        noUncheckedIndexedAccess: false,
+      },
+    },
   },
   i18n: {
     strategy: 'no_prefix',

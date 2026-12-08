@@ -125,6 +125,7 @@ export function useDeviceScanner() {
         const isDuplicate = libraryStore.isDuplicate({
           title,
           file_path: f.path,
+          file_size: f.size,
         });
         f.isDuplicate = isDuplicate;
         uniqueMap.set(normKey, f);
@@ -180,6 +181,7 @@ export function useDeviceScanner() {
               id: hash,
               file_path: normalizedPath,
               title: candidateTitle,
+              file_size: file.size,
             });
 
             if (!existing) {
@@ -366,7 +368,10 @@ export function useDeviceScanner() {
       await libraryStore.loadBooks();
 
       const candidateTitle = file.name.replace(/\.[^/.]+$/, '').replace(/_/g, ' ');
-      const existingByTitle = libraryStore.findDuplicate({ title: candidateTitle });
+      const existingByTitle = libraryStore.findDuplicate({
+        title: candidateTitle,
+        file_size: file.size,
+      });
       if (existingByTitle) {
         duplicateNotice.value = candidateTitle;
         return { success: false, isDuplicate: true, book: existingByTitle };
@@ -573,7 +578,10 @@ export function useDeviceScanner() {
         const fileName = f.name;
         const candidateTitle = fileName.replace(/\.[^/.]+$/, '').replace(/_/g, ' ');
 
-        const existingByTitle = libraryStore.findDuplicate({ title: candidateTitle });
+        const existingByTitle = libraryStore.findDuplicate({
+          title: candidateTitle,
+          file_size: f.size,
+        });
         if (existingByTitle) {
           duplicates.push(candidateTitle);
           scanProgress.value = Math.round(((i + 1) / files.length) * 100);

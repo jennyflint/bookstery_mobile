@@ -357,7 +357,8 @@ export const useReaderStore = defineStore('reader', {
     setFontSize(size: number): void {
       const clamped = Math.min(Math.max(Math.round(size), 12), 32);
       this.settings.fontSize = clamped;
-      this.reflowFontSize = clamped;
+      // Reflow mode supports a narrower range than the main reader (see setReflowFontSize).
+      this.reflowFontSize = Math.min(28, Math.max(14, clamped));
       persistSettings(this.settings);
       this.saveReflowState();
       try {

@@ -448,7 +448,7 @@ const formatRelativeTime = (timestamp: number | null): string => {
             class="rounded-2xl border border-zinc-300 px-4 py-2 text-xs font-semibold text-zinc-700 transition hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
             @click="cancelDelete"
           >
-            {{ t('scanner.cancel') }}
+            {{ t('common.cancel') }}
           </button>
           <button
             type="button"
@@ -456,7 +456,7 @@ const formatRelativeTime = (timestamp: number | null): string => {
             class="rounded-2xl bg-red-600 px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-red-700"
             @click="executeDelete"
           >
-            {{ t('scanner.remove') }}
+            {{ t('common.remove') }}
           </button>
         </div>
       </div>

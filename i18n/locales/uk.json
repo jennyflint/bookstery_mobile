@@ -3,7 +3,8 @@
     "add": "Додати",
     "cancel": "Скасувати",
     "close": "Закрити",
-    "save": "Зберегти"
+    "save": "Зберегти",
+    "remove": "Видалити"
   },
   "app": {
     "name": "Bookstery",
@@ -190,7 +191,11 @@
     "paragraphTranslateClose": "Закрити переклад",
     "paragraphTranslateRateLimited": "Google тимчасово обмежив переклад (забагато запитів). Спробуйте за кілька хвилин.",
     "paragraphTranslateOffline": "Немає з'єднання з Google Translate. Перевірте інтернет і натисніть ще раз.",
-    "paragraphTranslateOpenedExternally": "Google обмежив безкоштовний переклад на 5 хвилин. Абзац скопійовано й відкрито в Google Перекладачі."
+    "paragraphTranslateOpenedExternally": "Google обмежив безкоштовний переклад на 5 хвилин. Абзац скопійовано й відкрито в Google Перекладачі.",
+    "untitledBook": "Книга",
+    "openFailedTitle": "Не вдалося відкрити книгу",
+    "openFailedMessage": "Файл «{title}» недоступний або пошкоджений. Перевірте, що він не був переміщений чи видалений.",
+    "backToLibrary": "До бібліотеки"
   },
   "theme": {
     "light": "Світла",

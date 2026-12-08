@@ -44,6 +44,18 @@ describe('Fb2Engine', () => {
     expect(paragraphs[1].innerHTML).toContain('<em>italic text</em>');
   });
 
+  it('renders escaped markup in FB2 text as plain text instead of HTML', async () => {
+    const xml = sampleFb2Xml.replace(
+      '<p>This is the second paragraph with <em>italic text</em>.</p>',
+      '<p>if (a &lt; b) &lt;img src=x onerror="alert(1)"&gt;</p>',
+    );
+    await engine.init(container, xml);
+
+    const paragraph = container.querySelector('#fb2-p-1');
+    expect(paragraph?.textContent).toBe('if (a < b) <img src=x onerror="alert(1)">');
+    expect(paragraph?.querySelector('img')).toBeNull();
+  });
+
   it('should navigate to specific paragraph locator', async () => {
     await engine.init(container, sampleFb2Xml);
 

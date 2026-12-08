@@ -11,6 +11,7 @@ import {
   SCHEMA_AI,
   SCHEMA_AI_CHAT,
   SCHEMA_VOCABULARY,
+  MIGRATION_ADD_HIGHLIGHT_POSITION_COLUMNS,
   migrateFormatCheckConstraints,
 } from './migrations';
 import type {
@@ -57,6 +58,15 @@ function writeStorage<T>(key: string, value: T): void {
   try {
     localStorage.setItem(key, JSON.stringify(value));
   } catch {}
+}
+
+/**
+ * Native SQLite failures must surface to the caller. Silently falling back to localStorage
+ * would split data between two stores (writes land in localStorage, reads come from SQLite).
+ */
+function nativeDbError(operation: string, err: unknown): Error {
+  console.error(`[SqliteService] ${operation} failed:`, err);
+  return err instanceof Error ? err : new Error(`[SqliteService] ${operation} failed: ${String(err)}`);
 }
 
 export class SqliteService {
@@ -198,8 +208,19 @@ export class SqliteService {
         await migrateFormatCheckConstraints(this.db);
       } catch {}
 
+      for (const statement of MIGRATION_ADD_HIGHLIGHT_POSITION_COLUMNS) {
+        try {
+          await this.db.execute(statement);
+        } catch {
+          // Column already exists.
+        }
+      }
+
       this.isInitialized = true;
-    } catch {
+    } catch (err) {
+      // The database could not be opened at all: run on browser storage for this session so
+      // the app stays usable, and make the failure visible instead of swallowing it.
+      console.error('[SqliteService] Failed to open native database, using browser storage:', err);
       this.isNative = false;
       this.db = null;
       this.isInitialized = true;
@@ -213,7 +234,9 @@ export class SqliteService {
           'SELECT * FROM books ORDER BY is_pinned DESC, pinned_at DESC, last_read_at DESC;',
         );
         return (result.values as BookRecord[]) || [];
-      } catch {}
+      } catch (err) {
+        throw nativeDbError('getAllBooks', err);
+      }
     }
     const books = readStorage<BookRecord[]>(STORAGE_KEYS.BOOKS, []);
     return books.sort((a, b) => {
@@ -241,7 +264,9 @@ export class SqliteService {
           return result.values[0] as BookRecord;
         }
         return null;
-      } catch {}
+      } catch (err) {
+        throw nativeDbError('getBookById', err);
+      }
     }
     const books = readStorage<BookRecord[]>(STORAGE_KEYS.BOOKS, []);
     return books.find((b) => b.id === id) || null;
@@ -331,7 +356,9 @@ export class SqliteService {
           fileHash,
         ]);
         return;
-      } catch {}
+      } catch (err) {
+        throw nativeDbError('upsertBook', err);
+      }
     }
     const books = readStorage<BookRecord[]>(STORAGE_KEYS.BOOKS, []);
     const index = books.findIndex((b) => b.id === book.id);
@@ -366,7 +393,9 @@ export class SqliteService {
         `;
         await this.db.run(query, [locator, progressPercentage, timestamp, timestamp, bookId]);
         return;
-      } catch {}
+      } catch (err) {
+        throw nativeDbError('updateReadingPosition', err);
+      }
     }
     const books = readStorage<BookRecord[]>(STORAGE_KEYS.BOOKS, []);
     const book = books.find((b) => b.id === bookId);
@@ -390,7 +419,9 @@ export class SqliteService {
         `;
         await this.db.run(query, [coverPath, now, bookId]);
         return;
-      } catch {}
+      } catch (err) {
+        throw nativeDbError('updateCoverPath', err);
+      }
     }
     const books = readStorage<BookRecord[]>(STORAGE_KEYS.BOOKS, []);
     const book = books.find((b) => b.id === bookId);
@@ -412,7 +443,9 @@ export class SqliteService {
         `;
         await this.db.run(query, [filePath, fileSize ?? null, now, bookId]);
         return;
-      } catch {}
+      } catch (err) {
+        throw nativeDbError('updateFilePathAndSize', err);
+      }
     }
     const books = readStorage<BookRecord[]>(STORAGE_KEYS.BOOKS, []);
     const book = books.find((b) => b.id === bookId);
@@ -431,7 +464,9 @@ export class SqliteService {
       try {
         await this.db.run('DELETE FROM books WHERE id = ?;', [id]);
         return;
-      } catch {}
+      } catch (err) {
+        throw nativeDbError('deleteBook', err);
+      }
     }
     const books = readStorage<BookRecord[]>(STORAGE_KEYS.BOOKS, []);
     const filtered = books.filter((b) => b.id !== id);
@@ -453,7 +488,9 @@ export class SqliteService {
           "SELECT * FROM sync_queue WHERE status = 'pending' ORDER BY updated_at ASC;",
         );
         return (result.values as SyncQueueItem[]) || [];
-      } catch {}
+      } catch (err) {
+        throw nativeDbError('getPendingSyncQueue', err);
+      }
     }
     const queue = readStorage<SyncQueueItem[]>(STORAGE_KEYS.SYNC_QUEUE, []);
     return queue.filter((item) => item.status === 'pending');
@@ -462,6 +499,11 @@ export class SqliteService {
   async enqueueSyncItem(item: Omit<SyncQueueItem, 'id'>): Promise<void> {
     if (this.isNative && this.db) {
       try {
+        // Only the newest position per book matters: drop superseded unsent entries.
+        await this.db.run(
+          "DELETE FROM sync_queue WHERE book_id = ? AND status IN ('pending', 'failed');",
+          [item.book_id],
+        );
         const query = `
           INSERT INTO sync_queue (book_id, locator, progress_percentage, updated_at, status)
           VALUES (?, ?, ?, ?, ?);
@@ -474,10 +516,15 @@ export class SqliteService {
           item.status,
         ]);
         return;
-      } catch {}
+      } catch (err) {
+        throw nativeDbError('enqueueSyncItem', err);
+      }
     }
-    const queue = readStorage<SyncQueueItem[]>(STORAGE_KEYS.SYNC_QUEUE, []);
-    const maxId = queue.reduce((max, q) => Math.max(max, q.id || 0), 0);
+    const fullQueue = readStorage<SyncQueueItem[]>(STORAGE_KEYS.SYNC_QUEUE, []);
+    const maxId = fullQueue.reduce((max, q) => Math.max(max, q.id || 0), 0);
+    const queue = fullQueue.filter(
+      (q) => !(q.book_id === item.book_id && (q.status === 'pending' || q.status === 'failed')),
+    );
     queue.push({
       id: maxId + 1,
       ...item,
@@ -490,7 +537,9 @@ export class SqliteService {
       try {
         await this.db.run('UPDATE sync_queue SET status = ? WHERE id = ?;', [status, id]);
         return;
-      } catch {}
+      } catch (err) {
+        throw nativeDbError('updateSyncQueueStatus', err);
+      }
     }
     const queue = readStorage<SyncQueueItem[]>(STORAGE_KEYS.SYNC_QUEUE, []);
     const target = queue.find((q) => q.id === id);
@@ -500,12 +549,42 @@ export class SqliteService {
     }
   }
 
+  /**
+   * Puts entries that failed or were interrupted mid-upload (app killed while 'processing')
+   * back into the pending state so the next sync run retries them.
+   */
+  async requeueUnsyncedItems(): Promise<void> {
+    if (this.isNative && this.db) {
+      try {
+        await this.db.run(
+          "UPDATE sync_queue SET status = 'pending' WHERE status IN ('failed', 'processing');",
+        );
+        return;
+      } catch (err) {
+        throw nativeDbError('requeueUnsyncedItems', err);
+      }
+    }
+    const queue = readStorage<SyncQueueItem[]>(STORAGE_KEYS.SYNC_QUEUE, []);
+    let changed = false;
+    for (const item of queue) {
+      if (item.status === 'failed' || item.status === 'processing') {
+        item.status = 'pending';
+        changed = true;
+      }
+    }
+    if (changed) {
+      writeStorage(STORAGE_KEYS.SYNC_QUEUE, queue);
+    }
+  }
+
   async clearSyncedQueue(): Promise<void> {
     if (this.isNative && this.db) {
       try {
         await this.db.run("DELETE FROM sync_queue WHERE status = 'synced';");
         return;
-      } catch {}
+      } catch (err) {
+        throw nativeDbError('clearSyncedQueue', err);
+      }
     }
     const queue = readStorage<SyncQueueItem[]>(STORAGE_KEYS.SYNC_QUEUE, []);
     const remaining = queue.filter((item) => item.status !== 'synced');
@@ -594,7 +673,9 @@ export class SqliteService {
           'SELECT * FROM dictionary_history ORDER BY created_at DESC;',
         );
         return (result.values as DictionaryItem[]) || [];
-      } catch {}
+      } catch (err) {
+        throw nativeDbError('getDictionaryHistory', err);
+      }
     }
     const list = readStorage<DictionaryItem[]>(STORAGE_KEYS.DICTIONARY, []);
     return list.sort((a, b) => b.created_at - a.created_at);
@@ -623,7 +704,9 @@ export class SqliteService {
       try {
         await this.db.run('DELETE FROM dictionary_history WHERE id = ?;', [id]);
         return;
-      } catch {}
+      } catch (err) {
+        throw nativeDbError('deleteDictionaryItem', err);
+      }
     }
     const list = readStorage<DictionaryItem[]>(STORAGE_KEYS.DICTIONARY, []);
     const filtered = list.filter((item) => item.id !== id);
@@ -638,7 +721,9 @@ export class SqliteService {
           return result.values[0] as UserSession;
         }
         return null;
-      } catch {}
+      } catch (err) {
+        throw nativeDbError('getUserSession', err);
+      }
     }
     return readStorage<UserSession | null>(STORAGE_KEYS.SESSION, null);
   }
@@ -662,7 +747,9 @@ export class SqliteService {
           session.drive_folder_id ?? null,
         ]);
         return;
-      } catch {}
+      } catch (err) {
+        throw nativeDbError('saveUserSession', err);
+      }
     }
     const current = readStorage<UserSession | null>(STORAGE_KEYS.SESSION, null);
     const sessionObj: UserSession = {
@@ -688,7 +775,9 @@ export class SqliteService {
           return (result.values[0].drive_folder_id as string) || null;
         }
         return null;
-      } catch {}
+      } catch (err) {
+        throw nativeDbError('getDriveFolderId', err);
+      }
     }
     return readStorage<string | null>(STORAGE_KEYS.DRIVE_FOLDER_ID, null);
   }
@@ -703,7 +792,9 @@ export class SqliteService {
         `;
         await this.db.run(query, [folderId]);
         return;
-      } catch {}
+      } catch (err) {
+        throw nativeDbError('setDriveFolderId', err);
+      }
     }
     writeStorage(STORAGE_KEYS.DRIVE_FOLDER_ID, folderId);
     const session = readStorage<UserSession | null>(STORAGE_KEYS.SESSION, null);
@@ -720,7 +811,9 @@ export class SqliteService {
           'UPDATE user_session SET email = NULL, display_name = NULL, last_sync_at = NULL, drive_folder_id = NULL WHERE id = 1;',
         );
         return;
-      } catch {}
+      } catch (err) {
+        throw nativeDbError('resetUserSession', err);
+      }
     }
     writeStorage(STORAGE_KEYS.SESSION, null);
     writeStorage(STORAGE_KEYS.DRIVE_FOLDER_ID, null);
@@ -776,7 +869,9 @@ export class SqliteService {
           contextSnippet: r.context_snippet || undefined,
           createdAt: r.created_at,
         }));
-      } catch {}
+      } catch (err) {
+        throw nativeDbError('getAiChatMessages', err);
+      }
     }
     return readStorage<AiChatMessage[]>(`bookstery_web_ai_chat_${bookId}`, []);
   }
@@ -796,7 +891,9 @@ export class SqliteService {
           ],
         );
         return;
-      } catch {}
+      } catch (err) {
+        throw nativeDbError('saveAiChatMessage', err);
+      }
     }
     const current = readStorage<AiChatMessage[]>(`bookstery_web_ai_chat_${message.bookId}`, []);
     current.push(message);
@@ -808,7 +905,9 @@ export class SqliteService {
       try {
         await this.runSql('DELETE FROM ai_chat_messages WHERE book_id = ?;', [bookId]);
         return;
-      } catch {}
+      } catch (err) {
+        throw nativeDbError('clearAiChatMessages', err);
+      }
     }
     writeStorage(`bookstery_web_ai_chat_${bookId}`, []);
   }
@@ -829,7 +928,9 @@ export class SqliteService {
         }
         sql += ' ORDER BY created_at DESC;';
         return await this.querySql<VocabularyWordRecord>(sql, params);
-      } catch {}
+      } catch (err) {
+        throw nativeDbError('getVocabularyWords', err);
+      }
     }
 
     let items = readStorage<VocabularyWordRecord[]>('bookstery_web_vocabulary', []);
@@ -872,7 +973,9 @@ export class SqliteService {
           word.created_at,
         ]);
         return id;
-      } catch {}
+      } catch (err) {
+        throw nativeDbError('saveVocabularyWord', err);
+      }
     }
 
     const items = readStorage<VocabularyWordRecord[]>('bookstery_web_vocabulary', []);
@@ -887,7 +990,9 @@ export class SqliteService {
       try {
         await this.runSql('DELETE FROM vocabulary_words WHERE id = ?;', [id]);
         return;
-      } catch {}
+      } catch (err) {
+        throw nativeDbError('deleteVocabularyWord', err);
+      }
     }
 
     const items = readStorage<VocabularyWordRecord[]>('bookstery_web_vocabulary', []);
@@ -900,7 +1005,9 @@ export class SqliteService {
       try {
         await this.db.close();
         await this.sqliteConnection.closeConnection(this.dbName, false);
-      } catch {}
+      } catch (err) {
+        console.warn('[SqliteService] close failed:', err);
+      }
       this.db = null;
       this.sqliteConnection = null;
       this.isInitialized = false;

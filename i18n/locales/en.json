@@ -3,7 +3,8 @@
     "add": "Add",
     "cancel": "Cancel",
     "close": "Close",
-    "save": "Save"
+    "save": "Save",
+    "remove": "Remove"
   },
   "app": {
     "name": "Bookstery",
@@ -190,7 +191,11 @@
     "paragraphTranslateClose": "Close translation",
     "paragraphTranslateRateLimited": "Google temporarily limited translations (too many requests). Try again in a few minutes.",
     "paragraphTranslateOffline": "Can't reach Google Translate. Check your connection and tap again.",
-    "paragraphTranslateOpenedExternally": "Google limited free translation for 5 minutes. The paragraph was copied and opened in Google Translate."
+    "paragraphTranslateOpenedExternally": "Google limited free translation for 5 minutes. The paragraph was copied and opened in Google Translate.",
+    "untitledBook": "Book",
+    "openFailedTitle": "Could not open the book",
+    "openFailedMessage": "The file for “{title}” is unavailable or damaged. Check that it has not been moved or deleted.",
+    "backToLibrary": "Back to library"
   },
   "theme": {
     "light": "Light",

@@ -1,6 +1,7 @@
 import JSZip from 'jszip';
 import { BaseEngine } from './BaseEngine';
 import { createRangeFromOffsets } from '../../utils/highlightRenderer';
+import { escapeHtml } from '../../utils/sanitizeHtml';
 import type { HighlightRecord, ReaderLocation, ZoomableContainerElement } from '../../types';
 
 export class Fb2Engine extends BaseEngine {
@@ -58,7 +59,7 @@ export class Fb2Engine extends BaseEngine {
               p.id === hl.blockId,
           ) ||
           this.container.querySelector<HTMLElement>(
-            `[data-block-id="${hl.blockId}"], [data-message-id="${hl.blockId}"], #${hl.blockId}`,
+            `[data-block-id="${CSS.escape(hl.blockId)}"], [data-message-id="${CSS.escape(hl.blockId)}"], #${CSS.escape(hl.blockId)}`,
           );
         if (found) {
           targetElements = [found];
@@ -217,7 +218,8 @@ export class Fb2Engine extends BaseEngine {
       const encoder = new TextEncoder();
       buffer = encoder.encode(data).buffer;
     } else if (data instanceof Uint8Array) {
-      buffer = data.buffer;
+      // A Uint8Array may be a view into a larger buffer: copy exactly its bytes.
+      buffer = data.slice().buffer;
     } else {
       buffer = data;
     }
@@ -372,7 +374,8 @@ export class Fb2Engine extends BaseEngine {
     let result = '';
     node.childNodes.forEach((child) => {
       if (child.nodeType === Node.TEXT_NODE) {
-        result += child.textContent || '';
+        // Text nodes hold decoded text ("<" instead of "&lt;"): escape before building HTML.
+        result += escapeHtml(child.textContent || '');
       } else if (child.nodeType === Node.ELEMENT_NODE) {
         const el = child as Element;
         const tag = el.tagName.toLowerCase();
@@ -385,7 +388,7 @@ export class Fb2Engine extends BaseEngine {
           const cleanHref = href.replace(/^#/, '');
           const src = binaryMap.get(cleanHref) || '';
           if (src) {
-            result += `<img src="${src}" alt="" class="max-w-full my-4 rounded mx-auto" />`;
+            result += `<img src="${escapeHtml(src)}" alt="" class="max-w-full my-4 rounded mx-auto" />`;
           }
         } else {
           result += this.convertInlineTags(el, binaryMap);

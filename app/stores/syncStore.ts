@@ -6,6 +6,8 @@ import { useAuthStore } from './authStore';
 import { useLibraryStore } from './libraryStore';
 import type { SyncVisualState } from '../types';
 
+let unsubscribeRemoteProgress: (() => void) | null = null;
+
 export const useSyncStore = defineStore('sync', {
   state: () => ({
     isOnline: true,
@@ -24,6 +26,17 @@ export const useSyncStore = defineStore('sync', {
       const queueService = SyncQueueService.getInstance();
       await queueService.init();
       this.isOnline = queueService.getIsOnline();
+
+      // Background sync writes remote positions straight into SQLite; mirror them into the
+      // in-memory library so cards show the synced progress without a manual reload.
+      unsubscribeRemoteProgress?.();
+      unsubscribeRemoteProgress = queueService.onRemoteProgressApplied((update) => {
+        try {
+          useLibraryStore().applyRemoteProgress(update);
+        } catch (err) {
+          console.warn('[syncStore] Failed to apply remote progress:', err);
+        }
+      });
 
       const session = await sqlite.getUserSession();
       if (session) {

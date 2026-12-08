@@ -21,7 +21,7 @@ const textareaRef = ref<HTMLTextAreaElement | null>(null);
 const userInput = ref('');
 const copyFeedbackId = ref<string | null>(null);
 
-const activeBookTitle = computed(() => readerStore.currentBook?.title || t('reader.book'));
+const activeBookTitle = computed(() => readerStore.currentBook?.title || t('reader.untitledBook'));
 const activeAuthor = computed(() => readerStore.currentBook?.author || '');
 const currentPageNum = computed(() => readerStore.currentPage || readerStore.locator || 1);
 

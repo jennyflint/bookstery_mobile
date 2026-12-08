@@ -64,7 +64,14 @@ describe('SyncQueueService', () => {
     vi.advanceTimersByTime(4000);
     await vi.runAllTimersAsync();
 
-    expect(folderService.uploadBookProgress).toHaveBeenCalledTimes(3);
+    // Only the newest position per book is kept in the outbox, so a single push is made.
+    expect(folderService.uploadBookProgress).toHaveBeenCalledTimes(1);
+    expect(folderService.uploadBookProgress).toHaveBeenCalledWith(
+      'folder-123',
+      'book-rapid',
+      expect.objectContaining({ locator: 'page-3', progressPercentage: 15.0 }),
+      'valid-token',
+    );
 
     const pendingAfter = await sqliteService.getPendingSyncQueue();
     expect(pendingAfter.length).toBe(0);
@@ -121,6 +128,43 @@ describe('SyncQueueService', () => {
 
     const pending = await sqliteService.getPendingSyncQueue();
     expect(pending.length).toBe(0);
+  });
+
+  it('retries failed items on the next run and reports the failed run', async () => {
+    vi.spyOn(authService, 'isAuthenticated').mockReturnValue(true);
+    vi.spyOn(authService, 'getAccessToken').mockResolvedValue('mock-token');
+    const upload = vi
+      .spyOn(folderService, 'uploadBookProgress')
+      .mockRejectedValueOnce(new Error('Network error'))
+      .mockResolvedValue();
+
+    await queueService.enqueue('book-retry', 'chapter-2', 20.0);
+
+    await expect(queueService.processQueue({ immediate: true })).resolves.toBe('failed');
+    await expect(queueService.processQueue({ immediate: true })).resolves.toBe('synced');
+
+    expect(upload).toHaveBeenCalledTimes(2);
+    expect(await queueService.peekPending()).toHaveLength(0);
+  });
+
+  it('reports a failed run when the Drive folder cannot be resolved', async () => {
+    vi.spyOn(authService, 'isAuthenticated').mockReturnValue(true);
+    vi.spyOn(authService, 'getAccessToken').mockResolvedValue('mock-token');
+    vi.spyOn(folderService, 'ensureStorageFolder').mockRejectedValue(new Error('403'));
+
+    await expect(queueService.flushPending()).rejects.toThrow('Sync failed');
+  });
+
+  it('keeps only the newest unsent position per book', async () => {
+    vi.spyOn(authService, 'isAuthenticated').mockReturnValue(false);
+
+    await queueService.enqueue('book-dedupe', 'loc-1', 1.0);
+    await queueService.enqueue('book-dedupe', 'loc-2', 2.0);
+    await queueService.enqueue('book-other', 'loc-9', 9.0);
+
+    const pending = await queueService.peekPending();
+    expect(pending).toHaveLength(2);
+    expect(pending.find((p) => p.book_id === 'book-dedupe')?.locator).toBe('loc-2');
   });
 
   it('pulls remote progress from manifest.json and <bookId>.json when pendingItems is empty and updates local SQLite', async () => {

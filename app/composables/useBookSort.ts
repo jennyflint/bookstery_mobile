@@ -121,7 +121,7 @@ export function sortBooks(
         // Missing file size placed at the bottom
         if (sizeA !== null && sizeB === null) return -1;
         if (sizeA === null && sizeB !== null) return 1;
-        if (sizeA === null && sizeB === null) {
+        if (sizeA === null || sizeB === null) {
           return collator.compare(a.title || '', b.title || '');
         }
 

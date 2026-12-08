@@ -35,6 +35,15 @@ export interface HighlightRecord {
 
 export type Highlight = HighlightRecord;
 
+/** Raw `highlights` table row as returned by native SQLite (snake_case position columns). */
+export interface HighlightDbRow extends HighlightRecord {
+  block_id?: string | null;
+  part_type?: string | null;
+  start_offset?: number | null;
+  end_offset?: number | null;
+  context_sentence?: string | null;
+}
+
 export interface CreateHighlightInput {
   id?: string;
   book_id: string;

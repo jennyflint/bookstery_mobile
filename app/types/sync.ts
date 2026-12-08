@@ -56,3 +56,14 @@ export interface DriveSyncPayload {
     }
   >;
 }
+
+/** Outcome of one sync queue run. */
+export type SyncRunResult = 'synced' | 'skipped' | 'failed';
+
+/** Remote reading position that was applied to the local database during sync. */
+export interface RemoteProgressUpdate {
+  bookId: string;
+  locator: string;
+  progressPercentage: number;
+  updatedAt: number;
+}

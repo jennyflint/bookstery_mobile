@@ -250,6 +250,10 @@ describe('TranslationService', () => {
     it('classifies rate-limit errors', () => {
       expect(isTranslationRateLimitError(new TranslationRequestError(429))).toBe(true);
       expect(isTranslationRateLimitError(new TypeError('Failed to fetch'))).toBe(true);
+      expect(isTranslationRateLimitError(new TypeError('Load failed'))).toBe(true);
+      expect(
+        isTranslationRateLimitError(new TypeError("Cannot read properties of undefined (reading '0')")),
+      ).toBe(false);
       expect(isTranslationRateLimitError(new TranslationRequestError(500))).toBe(false);
       expect(isTranslationRateLimitError(new Error('other'))).toBe(false);
     });

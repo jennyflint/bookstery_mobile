@@ -63,7 +63,10 @@ export class BookRepository {
           ORDER BY is_pinned DESC, pinned_at DESC, last_read_at DESC;
         `;
         return await this.sqliteService.querySql<BookRecord>(query);
-      } catch {}
+      } catch (err) {
+        console.error('[BookRepository] getBooks failed:', err);
+        throw err;
+      }
     }
 
     const books = readStorage<BookRecord[]>(STORAGE_KEYS.BOOKS, []);

@@ -188,10 +188,10 @@ describe('DjvuEngine', () => {
 
   it('resets zoom to 1.0 and re-renders on orientation flip or major container resize', async () => {
     vi.useFakeTimers();
-    let notifyResize: (() => void) | null = null;
+    const resizeObserver: { notify: (() => void) | null } = { notify: null };
     class FakeResizeObserver {
       constructor(cb: () => void) {
-        notifyResize = cb;
+        resizeObserver.notify = cb;
       }
       observe(): void {}
       disconnect(): void {}
@@ -216,7 +216,7 @@ describe('DjvuEngine', () => {
       Object.defineProperty(container, 'clientWidth', { value: 380, configurable: true });
       Object.defineProperty(container, 'clientHeight', { value: 800, configurable: true });
 
-      notifyResize?.();
+      resizeObserver.notify?.();
       await vi.advanceTimersByTimeAsync(200);
 
       expect(engine.getZoom()).toBe(1.0);

@@ -1,6 +1,7 @@
 import { BaseEngine } from './BaseEngine';
 import { MobiParser } from './MobiParser';
 import { createRangeFromOffsets } from '../../utils/highlightRenderer';
+import { sanitizeBookMarkup } from '../../utils/sanitizeHtml';
 import type {
   HighlightRecord,
   ReaderLocation,
@@ -63,7 +64,7 @@ export class MobiEngine extends BaseEngine {
               p.id === hl.blockId,
           ) ||
           this.container.querySelector<HTMLElement>(
-            `[data-block-id="${hl.blockId}"], [data-message-id="${hl.blockId}"], #${hl.blockId}`,
+            `[data-block-id="${CSS.escape(hl.blockId)}"], [data-message-id="${CSS.escape(hl.blockId)}"], #${CSS.escape(hl.blockId)}`,
           );
         if (found) {
           targetElements = [found];
@@ -263,8 +264,8 @@ export class MobiEngine extends BaseEngine {
     const parser = new DOMParser();
     const doc = parser.parseFromString(htmlContent, 'text/html');
 
-    // Clean dangerous elements
-    doc.querySelectorAll('script, style, link').forEach((el) => el.remove());
+    // Strip scripts, event handlers and script URLs while the document is still inert.
+    sanitizeBookMarkup(doc);
 
     let paragraphCounter = 0;
     const bodyChildren = Array.from(doc.body.children);

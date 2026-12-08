@@ -94,6 +94,19 @@ CREATE TABLE IF NOT EXISTS highlights (
 CREATE INDEX IF NOT EXISTS idx_highlights_book ON highlights(book_id, created_at DESC);
 `;
 
+/** Exact highlight position columns (block identity and character offsets). */
+export const HIGHLIGHT_POSITION_COLUMNS: ReadonlyArray<readonly [string, 'TEXT' | 'INTEGER']> = [
+  ['block_id', 'TEXT'],
+  ['part_type', 'TEXT'],
+  ['start_offset', 'INTEGER'],
+  ['end_offset', 'INTEGER'],
+  ['context_sentence', 'TEXT'],
+];
+
+export const MIGRATION_ADD_HIGHLIGHT_POSITION_COLUMNS: string[] = HIGHLIGHT_POSITION_COLUMNS.map(
+  ([name, type]) => `ALTER TABLE highlights ADD COLUMN ${name} ${type} DEFAULT NULL;`,
+);
+
 export const MIGRATION_ADD_PINNED_COLUMNS = [
   'ALTER TABLE books ADD COLUMN is_pinned INTEGER NOT NULL DEFAULT 0 CHECK (is_pinned IN (0, 1));',
   'ALTER TABLE books ADD COLUMN pinned_at INTEGER DEFAULT NULL;',
@@ -189,35 +202,34 @@ CREATE INDEX IF NOT EXISTS idx_vocab_created ON vocabulary_words(created_at DESC
 CREATE INDEX IF NOT EXISTS idx_vocab_book ON vocabulary_words(book_id);
 `;
 
-export async function migrateFormatCheckConstraints(db: {
-  query: (statement: string, values?: any[]) => Promise<{ values?: any[] }>;
-  execute: (statements: string) => Promise<any>;
-}): Promise<void> {
+/** Minimal SQLite connection surface used by the table-rebuild migrations. */
+interface MigrationDb {
+  query: (statement: string, values?: unknown[]) => Promise<{ values?: unknown[] }>;
+  execute: (statements: string, transaction?: boolean) => Promise<unknown>;
+}
+
+/**
+ * Rebuilds a table inside a single transaction with foreign keys disabled.
+ *
+ * `PRAGMA foreign_keys` is a no-op inside a transaction, and capacitor-sqlite wraps every
+ * `execute()` in one by default, so the pragma must be sent with `transaction = false`.
+ * Otherwise `DROP TABLE` runs an implicit DELETE that cascades into child tables
+ * (highlights, collections, AI cache and chat history).
+ */
+async function rebuildTableWithoutForeignKeys(db: MigrationDb, statements: string): Promise<void> {
+  await db.execute('PRAGMA foreign_keys = OFF;', false);
+  try {
+    await db.execute(statements, true);
+  } finally {
+    await db.execute('PRAGMA foreign_keys = ON;', false);
+  }
+}
+
+export async function migrateFormatCheckConstraints(db: MigrationDb): Promise<void> {
   try {
     const booksMaster = await db.query("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'books';");
     const booksSql = (booksMaster.values?.[0] as { sql?: string } | undefined)?.sql || '';
     if (booksSql && !booksSql.includes("'djvu'")) {
-      await db.execute('PRAGMA foreign_keys = OFF;');
-      await db.execute(`
-        CREATE TABLE books_format_mig (
-          id TEXT PRIMARY KEY,
-          title TEXT NOT NULL,
-          author TEXT,
-          format TEXT NOT NULL CHECK (format IN ('pdf', 'epub', 'fb2', 'mobi', 'djvu')),
-          file_path TEXT NOT NULL,
-          cover_path TEXT,
-          locator TEXT NOT NULL,
-          progress_percentage REAL NOT NULL DEFAULT 0.0,
-          total_items INTEGER NOT NULL DEFAULT 0,
-          last_read_at INTEGER NOT NULL,
-          updated_at INTEGER NOT NULL,
-          is_pinned INTEGER NOT NULL DEFAULT 0 CHECK (is_pinned IN (0, 1)),
-          pinned_at INTEGER DEFAULT NULL,
-          file_size INTEGER DEFAULT NULL,
-          file_hash TEXT DEFAULT NULL
-        );
-      `);
-
       const info = await db.query('PRAGMA table_info(books);');
       const cols = ((info.values as Array<{ name: string }>) || []).map((c) => c.name);
       const hasSize = cols.includes('file_size');
@@ -243,15 +255,35 @@ export async function migrateFormatCheckConstraints(db: {
         hasHash ? 'file_hash' : 'NULL AS file_hash',
       ].join(', ');
 
-      await db.execute(`
+      await rebuildTableWithoutForeignKeys(
+        db,
+        `
+        DROP TABLE IF EXISTS books_format_mig;
+        CREATE TABLE books_format_mig (
+          id TEXT PRIMARY KEY,
+          title TEXT NOT NULL,
+          author TEXT,
+          format TEXT NOT NULL CHECK (format IN ('pdf', 'epub', 'fb2', 'mobi', 'djvu')),
+          file_path TEXT NOT NULL,
+          cover_path TEXT,
+          locator TEXT NOT NULL,
+          progress_percentage REAL NOT NULL DEFAULT 0.0,
+          total_items INTEGER NOT NULL DEFAULT 0,
+          last_read_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL,
+          is_pinned INTEGER NOT NULL DEFAULT 0 CHECK (is_pinned IN (0, 1)),
+          pinned_at INTEGER DEFAULT NULL,
+          file_size INTEGER DEFAULT NULL,
+          file_hash TEXT DEFAULT NULL
+        );
         INSERT INTO books_format_mig (id, title, author, format, file_path, cover_path, locator, progress_percentage, total_items, last_read_at, updated_at, is_pinned, pinned_at, file_size, file_hash)
         SELECT ${selectCols} FROM books;
-      `);
-      await db.execute('DROP TABLE books;');
-      await db.execute('ALTER TABLE books_format_mig RENAME TO books;');
-      await db.execute('CREATE INDEX IF NOT EXISTS idx_books_updated_at ON books(updated_at);');
-      await db.execute('CREATE INDEX IF NOT EXISTS idx_books_pinned ON books(is_pinned DESC, pinned_at DESC);');
-      await db.execute('PRAGMA foreign_keys = ON;');
+        DROP TABLE books;
+        ALTER TABLE books_format_mig RENAME TO books;
+        CREATE INDEX IF NOT EXISTS idx_books_updated_at ON books(updated_at);
+        CREATE INDEX IF NOT EXISTS idx_books_pinned ON books(is_pinned DESC, pinned_at DESC);
+      `,
+      );
     }
   } catch (err) {
     console.error('Failed to migrate books format constraint:', err);
@@ -261,8 +293,17 @@ export async function migrateFormatCheckConstraints(db: {
     const hlMaster = await db.query("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'highlights';");
     const hlSql = (hlMaster.values?.[0] as { sql?: string } | undefined)?.sql || '';
     if (hlSql && !hlSql.includes("'djvu'")) {
-      await db.execute('PRAGMA foreign_keys = OFF;');
-      await db.execute(`
+      const info = await db.query('PRAGMA table_info(highlights);');
+      const cols = ((info.values as Array<{ name: string }>) || []).map((c) => c.name);
+      const positionCols = HIGHLIGHT_POSITION_COLUMNS.map(([name]) => name);
+      const selectPositionCols = positionCols
+        .map((name) => (cols.includes(name) ? name : `NULL AS ${name}`))
+        .join(', ');
+
+      await rebuildTableWithoutForeignKeys(
+        db,
+        `
+        DROP TABLE IF EXISTS highlights_format_mig;
         CREATE TABLE highlights_format_mig (
           id TEXT PRIMARY KEY,
           book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
@@ -272,22 +313,18 @@ export async function migrateFormatCheckConstraints(db: {
           color TEXT NOT NULL CHECK (color IN ('yellow', 'green', 'pink', 'blue', 'purple')),
           note TEXT DEFAULT NULL,
           created_at INTEGER NOT NULL,
-          updated_at INTEGER NOT NULL
+          updated_at INTEGER NOT NULL,
+          ${HIGHLIGHT_POSITION_COLUMNS.map(([name, type]) => `${name} ${type} DEFAULT NULL`).join(',\n          ')}
         );
-      `);
-      await db.execute(`
-        INSERT INTO highlights_format_mig (id, book_id, format, locator, selected_text, color, note, created_at, updated_at)
-        SELECT id, book_id, format, locator, selected_text, color, note, created_at, updated_at FROM highlights;
-      `);
-      await db.execute('DROP TABLE highlights;');
-      await db.execute('ALTER TABLE highlights_format_mig RENAME TO highlights;');
-      await db.execute('CREATE INDEX IF NOT EXISTS idx_highlights_book ON highlights(book_id, created_at DESC);');
-      await db.execute('PRAGMA foreign_keys = ON;');
+        INSERT INTO highlights_format_mig (id, book_id, format, locator, selected_text, color, note, created_at, updated_at, ${positionCols.join(', ')})
+        SELECT id, book_id, format, locator, selected_text, color, note, created_at, updated_at, ${selectPositionCols} FROM highlights;
+        DROP TABLE highlights;
+        ALTER TABLE highlights_format_mig RENAME TO highlights;
+        CREATE INDEX IF NOT EXISTS idx_highlights_book ON highlights(book_id, created_at DESC);
+      `,
+      );
     }
   } catch (err) {
     console.error('Failed to migrate highlights format constraint:', err);
   }
 }
-
-
-

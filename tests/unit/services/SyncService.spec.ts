@@ -77,7 +77,7 @@ describe('SyncService', () => {
       status: 'pending',
     });
 
-    await syncService.flushQueue();
+    await expect(syncService.flushQueue()).rejects.toThrow('Sync failed');
 
     const pending = await sqliteService.getPendingSyncQueue();
     expect(pending.length).toBe(0);

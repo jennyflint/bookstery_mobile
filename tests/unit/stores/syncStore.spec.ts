@@ -4,6 +4,7 @@ import { useSyncStore } from '../../../app/stores/syncStore';
 import { useAuthStore } from '../../../app/stores/authStore';
 import { GoogleAuthService } from '../../../app/services/auth/GoogleAuthService';
 import { SqliteService } from '../../../app/services/database/SqliteService';
+import { GoogleDriveFolderService } from '../../../app/services/drive/GoogleDriveFolderService';
 import { mockGoogleAuth } from '../../mocks/capacitor-plugins';
 
 describe('syncStore', () => {
@@ -15,6 +16,13 @@ describe('syncStore', () => {
     vi.clearAllMocks();
     sqliteService = SqliteService.getInstance();
     await GoogleAuthService.getInstance().signOut();
+
+    // Drive is not reachable in unit tests: stub the folder service so sync passes succeed.
+    const folderService = GoogleDriveFolderService.getInstance();
+    vi.spyOn(folderService, 'ensureStorageFolder').mockResolvedValue('folder-test');
+    vi.spyOn(folderService, 'uploadBookProgress').mockResolvedValue();
+    vi.spyOn(folderService, 'fetchBookProgress').mockResolvedValue(null);
+    vi.spyOn(folderService, 'fetchManifest').mockResolvedValue(null);
   });
 
   it('starts in unauthenticated visual state when user is not logged in', async () => {

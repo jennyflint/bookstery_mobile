@@ -163,6 +163,19 @@ export const useHighlightStore = defineStore('highlight', {
       return null;
     },
 
+    async updateHighlightNote(id: string, note: string | null): Promise<HighlightRecord> {
+      const repository = HighlightRepository.getInstance();
+      const updated = await repository.updateNote(id, note || null);
+      const index = this.highlights.findIndex((h) => h.id === id);
+      if (index !== -1) {
+        this.highlights[index] = updated;
+      }
+      if (this.selectedHighlight?.id === id) {
+        this.selectedHighlight = updated;
+      }
+      return updated;
+    },
+
     async updateHighlightColor(id: string, color: HighlightColor): Promise<void> {
       const repository = HighlightRepository.getInstance();
       const updated = await repository.updateColor(id, color);

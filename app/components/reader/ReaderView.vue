@@ -16,9 +16,10 @@ import { useTtsStore } from '../../stores/ttsStore';
 import ReaderViewport from './ReaderViewport.vue';
 import { shouldIgnoreReaderTap } from '../../services/selection/SelectionGuard';
 import { useVolumePageTurn } from '../../composables/useVolumePageTurn';
+import type { ReaderEngineInterface } from '../../types';
 
 const props = defineProps<{
-  activeEngine?: unknown;
+  activeEngine?: ReaderEngineInterface | null;
   onZoomRender?: (scale: number) => Promise<void> | void;
   isReaderOpen?: boolean;
   isAnyModalOpen?: boolean;
@@ -61,7 +62,7 @@ const getActiveScrollElement = (): HTMLElement | null => {
 
 watch(
   () => props.activeEngine,
-  (engine: any) => {
+  (engine) => {
     if (engine && typeof engine.setPaginationMode === 'function') {
       void engine.setPaginationMode(readerStore.settings.paginationMode);
     }
@@ -72,7 +73,7 @@ watch(
 watch(
   () => readerStore.settings.paginationMode,
   async (newMode) => {
-    const engine = props.activeEngine as any;
+    const engine = props.activeEngine;
     if (engine && typeof engine.setPaginationMode === 'function') {
       await engine.setPaginationMode(newMode);
     }

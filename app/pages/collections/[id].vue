@@ -72,7 +72,7 @@ const syncRouteCollection = async (): Promise<void> => {
   if (typeof targetId === 'number') {
     await collectionStore.loadCollectionBooks(targetId);
   } else if (targetId === 'uncollected') {
-    await collectionStore.fetchUncollectedBooks();
+    await collectionStore.loadCollectionBooks('uncollected');
   }
 };
 

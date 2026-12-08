@@ -56,6 +56,20 @@ describe('Duplicate Book Prevention Check', () => {
       expect(isDup).toBe(true);
     });
 
+    it('should not treat same-named files with different sizes as duplicates', async () => {
+      const store = useLibraryStore();
+      store.books = [
+        { ...baseBook, id: 'a', title: '1', author: null, file_path: '/storage/emulated/0/A/1.pdf', file_size: 1000 },
+      ];
+
+      expect(
+        store.isDuplicate({ title: '1', file_path: '/storage/emulated/0/B/1.pdf', file_size: 2000 }),
+      ).toBe(false);
+      expect(
+        store.isDuplicate({ title: '1', file_path: '/storage/emulated/0/B/1.pdf', file_size: 1000 }),
+      ).toBe(true);
+    });
+
     it('should detect duplicate when both authors are null', async () => {
       const store = useLibraryStore();
       store.books = [

@@ -61,7 +61,10 @@ export class ScanDirectoryRepository {
           ORDER BY created_at ASC;
         `;
         return await this.sqliteService.querySql<ScanDirectory>(query);
-      } catch {}
+      } catch (err) {
+        console.error('[ScanDirectoryRepository] getAllDirectories failed:', err);
+        throw err;
+      }
     }
 
     const list = readStorage<ScanDirectory[]>(STORAGE_KEYS.SCAN_DIRECTORIES, []);
@@ -80,7 +83,10 @@ export class ScanDirectoryRepository {
           ORDER BY created_at ASC;
         `;
         return await this.sqliteService.querySql<ScanDirectory>(query);
-      } catch {}
+      } catch (err) {
+        console.error('[ScanDirectoryRepository] getActiveDirectories failed:', err);
+        throw err;
+      }
     }
 
     const list = readStorage<ScanDirectory[]>(STORAGE_KEYS.SCAN_DIRECTORIES, []);
@@ -160,7 +166,10 @@ export class ScanDirectoryRepository {
       try {
         await this.sqliteService.runSql('DELETE FROM scan_directories WHERE id = ?;', [id]);
         return;
-      } catch {}
+      } catch (err) {
+        console.error('[ScanDirectoryRepository] removeDirectory failed:', err);
+        throw err;
+      }
     }
 
     const list = readStorage<ScanDirectory[]>(STORAGE_KEYS.SCAN_DIRECTORIES, []);
@@ -179,7 +188,10 @@ export class ScanDirectoryRepository {
           id,
         ]);
         return;
-      } catch {}
+      } catch (err) {
+        console.error('[ScanDirectoryRepository] toggleDirectory failed:', err);
+        throw err;
+      }
     }
 
     const list = readStorage<ScanDirectory[]>(STORAGE_KEYS.SCAN_DIRECTORIES, []);
@@ -200,7 +212,10 @@ export class ScanDirectoryRepository {
           [timestamp, id],
         );
         return;
-      } catch {}
+      } catch (err) {
+        console.error('[ScanDirectoryRepository] updateLastScanned failed:', err);
+        throw err;
+      }
     }
 
     const list = readStorage<ScanDirectory[]>(STORAGE_KEYS.SCAN_DIRECTORIES, []);
@@ -225,7 +240,10 @@ export class ScanDirectoryRepository {
         if (rows.length > 0) {
           return rows[0];
         }
-      } catch {}
+      } catch (err) {
+        console.error('[ScanDirectoryRepository] getSettings failed:', err);
+        throw err;
+      }
     }
 
     const fallback: ScannerSettings = {
@@ -270,7 +288,10 @@ export class ScanDirectoryRepository {
           scan_subdirectories: scanSubdirs,
           updated_at: now,
         };
-      } catch {}
+      } catch (err) {
+        console.error('[ScanDirectoryRepository] updateSettings failed:', err);
+        throw err;
+      }
     }
 
     const updated: ScannerSettings = {

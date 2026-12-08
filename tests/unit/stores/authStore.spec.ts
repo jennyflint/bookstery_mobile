@@ -4,6 +4,7 @@ import { useAuthStore } from '../../../app/stores/authStore';
 import { useSyncStore } from '../../../app/stores/syncStore';
 import { GoogleAuthService } from '../../../app/services/auth/GoogleAuthService';
 import { SqliteService } from '../../../app/services/database/SqliteService';
+import { GoogleDriveFolderService } from '../../../app/services/drive/GoogleDriveFolderService';
 import { mockGoogleAuth } from '../../mocks/capacitor-plugins';
 
 describe('authStore', () => {
@@ -15,6 +16,13 @@ describe('authStore', () => {
     vi.clearAllMocks();
     sqliteService = SqliteService.getInstance();
     await GoogleAuthService.getInstance().signOut();
+
+    // Drive is not reachable in unit tests: stub the folder service so sync passes succeed.
+    const folderService = GoogleDriveFolderService.getInstance();
+    vi.spyOn(folderService, 'ensureStorageFolder').mockResolvedValue('folder-test');
+    vi.spyOn(folderService, 'uploadBookProgress').mockResolvedValue();
+    vi.spyOn(folderService, 'fetchBookProgress').mockResolvedValue(null);
+    vi.spyOn(folderService, 'fetchManifest').mockResolvedValue(null);
   });
 
   it('sets isAuthenticated = false and user = null by default', () => {
@@ -56,6 +64,8 @@ describe('authStore', () => {
     });
 
     const authStore = useAuthStore();
+    // The background sync started by init may refresh the token again; keep this test focused.
+    vi.spyOn(useSyncStore(), 'triggerSync').mockResolvedValue();
     await authStore.init();
 
     expect(authStore.isAuthenticated).toBe(true);
@@ -90,6 +100,8 @@ describe('authStore', () => {
     });
 
     const authStore = useAuthStore();
+    // The post-login sync may refresh the token; this test only covers sign-in field parsing.
+    vi.spyOn(useSyncStore(), 'triggerSync').mockResolvedValue();
     await authStore.login();
 
     expect(authStore.isAuthenticated).toBe(true);

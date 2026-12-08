@@ -20,8 +20,6 @@ import { useBookSync } from '../../composables/useBookSync';
 import { useAppLifecycle } from '../../composables/useAppLifecycle';
 import { useTextSelection } from '../../composables/useTextSelection';
 import { loadBookBytesNative, readBookViaFilesystem } from '../../services/BookFileLoader';
-import { createSampleMobi } from '../../services/engines/MobiParser';
-import { createSampleDjvu } from '../../services/engines/DjvuParser';
 import { TranslationService } from '../../services/translation/TranslationService';
 import { SyncQueueService } from '../../services/sync/SyncQueueService';
 import { GoogleAuthService } from '../../services/auth/GoogleAuthService';
@@ -112,6 +110,8 @@ const isSettingsOpen = ref(false);
 const isTranslationOpen = ref(false);
 const activeTranslationResult = ref<TranslationResult | null>(null);
 const isNavigating = ref(false);
+/** Title of the book that failed to load; non-null shows the error screen. */
+const loadErrorTitle = ref<string | null>(null);
 const { registerBackHandler } = useAndroidBackButton();
 
 // Priority 1: Dismiss reader overlays, sheets, zoom
@@ -205,50 +205,17 @@ onMounted(async () => {
   await nextTick();
 
   if (viewportRef.value?.containerRef) {
-    let rawData: Uint8Array | ArrayBuffer | string = '';
+    let rawData: Uint8Array | ArrayBuffer | string;
     try {
       rawData =
         (await loadBookBytesNative(book.file_path)) ??
         (await readBookViaFilesystem(book.file_path));
     } catch (readErr) {
-      console.warn('[Reader] Failed to read book from filesystem, using fallback sample:', readErr);
-      if (book.format === 'fb2') {
-        rawData = `<?xml version="1.0" encoding="utf-8"?>
-<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0">
-  <description><title-info><book-title>${book.title}</book-title></title-info></description>
-  <body>
-    <section>
-      <title><p>${book.title}</p></title>
-      <p>Welcome to reading ${book.title}. This is a generated sample text view for demonstration.</p>
-    </section>
-  </body>
-</FictionBook>`;
-      } else if (book.format === 'pdf') {
-        const minimalPdf = `%PDF-1.4
-1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj
-2 0 obj<</Type/Pages/Count 1/Kids[3 0 R]>>endobj
-3 0 obj<</Type/Page/MediaBox[0 0 595 842]/Parent 2 0 R/Resources<<>>>>endobj
-xref
-0 4
-0000000000 65535 f 
-0000000009 00000 n 
-0000000052 00000 n 
-0000000101 00000 n 
-trailer<</Size 4/Root 1 0 R>>
-startxref
-178
-%%EOF`;
-        rawData = new TextEncoder().encode(minimalPdf);
-      } else if (book.format === 'mobi') {
-        rawData = createSampleMobi({
-          title: book.title,
-          author: book.author || undefined,
-        });
-      } else if (book.format === 'djvu') {
-        rawData = createSampleDjvu(600, 800, 100, `Bookstery DjVu: ${book.title}`);
-      } else {
-        rawData = new Uint8Array([0, 1, 2, 3]);
-      }
+      // Never open a placeholder document: its position events would overwrite the real
+      // reading progress (locally and on Drive). Show an error instead.
+      console.error('[Reader] Failed to read book file:', readErr);
+      loadErrorTitle.value = book.title;
+      return;
     }
 
     const authService = GoogleAuthService.getInstance();
@@ -299,6 +266,7 @@ startxref
       }
     } catch (openErr) {
       console.error('[Reader] Failed to open book:', openErr);
+      loadErrorTitle.value = book.title;
     }
   }
 });
@@ -410,6 +378,14 @@ const handleBackButtonPress = async (): Promise<void> => {
     highlightStore.selectedHighlight = null;
     return;
   }
+  if (aiStore.isChatDrawerOpen) {
+    aiStore.closeChat();
+    return;
+  }
+  if (aiStore.isDictionaryModalOpen) {
+    aiStore.closeDictionaryModal();
+    return;
+  }
   if (aiStore.isSheetOpen) {
     aiStore.closeSheet();
     return;
@@ -466,24 +442,25 @@ const handleTranslate = async (text: string) => {
   dismissSelection();
   const trimmed = text.trim();
   if (!trimmed) return;
+  const targetLang = aiStore.settings.target_language || 'uk';
 
   activeTranslationResult.value = {
     sourceText: trimmed,
     translatedText: '',
     sourceLang: 'auto',
-    targetLang: 'uk',
+    targetLang,
     error: false,
   };
   isTranslationOpen.value = true;
 
   try {
-    const { result, handedOff } = await translationService.translateOrHandOff(trimmed, 'uk');
+    const { result, handedOff } = await translationService.translateOrHandOff(trimmed, targetLang);
     activeTranslationResult.value = handedOff
       ? {
           sourceText: trimmed,
           translatedText: t('translation.openedInGoogleTranslate'),
           sourceLang: 'auto',
-          targetLang: 'uk',
+          targetLang,
           error: true,
         }
       : result;
@@ -493,7 +470,7 @@ const handleTranslate = async (text: string) => {
       sourceText: trimmed,
       translatedText: t('translation.translationFailed'),
       sourceLang: 'auto',
-      targetLang: 'uk',
+      targetLang,
       error: true,
     };
   }
@@ -699,6 +676,26 @@ defineExpose({
     />
 
     <TtsPlayerBar />
+
+    <div
+      v-if="loadErrorTitle !== null"
+      data-testid="reader-load-error"
+      class="fixed inset-0 z-50 flex flex-col items-center justify-center gap-4 bg-white px-8 text-center dark:bg-zinc-900"
+    >
+      <p class="text-base font-bold text-zinc-900 dark:text-zinc-100">
+        {{ t('reader.openFailedTitle') }}
+      </p>
+      <p class="text-sm text-zinc-600 dark:text-zinc-400">
+        {{ t('reader.openFailedMessage', { title: loadErrorTitle }) }}
+      </p>
+      <button
+        type="button"
+        class="rounded-2xl bg-[#3E5725] px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition active:scale-95"
+        @click="handleCloseReader"
+      >
+        {{ t('reader.backToLibrary') }}
+      </button>
+    </div>
 
     <Transition
       enter-active-class="transition duration-300 ease-out"
