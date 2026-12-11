@@ -1,7 +1,12 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue';
+import { computed, ref, onMounted } from 'vue';
 import { useDictionaryStore } from '../stores/dictionaryStore';
 import { TranslationService } from '../services/translation/TranslationService';
+import {
+  getVocabularyBooks,
+  getVocabularyTranslations,
+} from '../services/dictionary/vocabularyMerge';
+import type { VocabularyWordRecord } from '../types/ai';
 import LanguageSwitcher from '../components/common/LanguageSwitcher.vue';
 import AppTabBar from '../components/layout/AppTabBar.vue';
 
@@ -10,6 +15,14 @@ const dictionaryStore = useDictionaryStore();
 const translationService = TranslationService.getInstance();
 
 const copyFeedbackId = ref<number | null>(null);
+
+const entries = computed(() =>
+  dictionaryStore.filteredVocabulary.map((word) => ({
+    word,
+    translations: getVocabularyTranslations(word),
+    bookTitles: getVocabularyBooks(word).flatMap((book) => (book.title ? [book.title] : [])),
+  })),
+);
 
 onMounted(async () => {
   await dictionaryStore.loadAll();
@@ -21,7 +34,11 @@ const handleDeleteVocabulary = async (id?: number) => {
   }
 };
 
-const handleCopy = async (id: number, text: string) => {
+const handleCopy = async (word: VocabularyWordRecord) => {
+  const id = word.id!;
+  const text = getVocabularyTranslations(word)
+    .map((item) => [`${word.word} — ${item.translation}`, ...item.definitions].join('\n'))
+    .join('\n');
   await translationService.copyToClipboard(text);
   copyFeedbackId.value = id;
   setTimeout(() => {
@@ -103,7 +120,7 @@ const handleCopy = async (id: number, text: string) => {
           class="space-y-3"
         >
           <div
-            v-for="word in dictionaryStore.filteredVocabulary"
+            v-for="{ word, translations, bookTitles } in entries"
             :key="word.id"
             data-testid="vocabulary-card"
             class="app-card space-y-2.5 rounded-2xl border border-zinc-200/70 bg-white p-4"
@@ -124,13 +141,29 @@ const handleCopy = async (id: number, text: string) => {
                   >
                     {{ word.part_of_speech }}
                   </span>
+                  <span
+                    data-testid="vocabulary-repeat-count"
+                    class="rounded-full bg-[#C8E695]/40 px-2 py-0.5 text-[10px] font-bold text-[#3E5725]"
+                    :title="t('dictionary.repeatCount', { count: word.repeat_count || 1 })"
+                    :aria-label="t('dictionary.repeatCount', { count: word.repeat_count || 1 })"
+                  >
+                    ×{{ word.repeat_count || 1 }}
+                  </span>
                 </div>
-                <p
-                  v-if="word.book_title"
-                  class="mt-0.5 truncate text-[11px] font-semibold text-[#3E5725]"
+                <ul
+                  v-if="bookTitles.length > 0"
+                  class="mt-0.5 space-y-0.5"
+                  :aria-label="t('dictionary.fromBooks')"
                 >
-                  {{ word.book_title }}
-                </p>
+                  <li
+                    v-for="(title, index) in bookTitles"
+                    :key="index"
+                    data-testid="vocabulary-book"
+                    class="truncate text-[11px] font-semibold text-[#3E5725]"
+                  >
+                    {{ title }}
+                  </li>
+                </ul>
               </div>
 
               <!-- Action Buttons -->
@@ -139,14 +172,7 @@ const handleCopy = async (id: number, text: string) => {
                   type="button"
                   class="rounded-xl p-2 text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-600 active:scale-95"
                   :title="t('translation.copy')"
-                  @click="
-                    handleCopy(
-                      word.id!,
-                      word.contextual_definition && word.contextual_definition !== word.translation
-                        ? `${word.word} — ${word.translation}\n${word.contextual_definition}`
-                        : `${word.word} — ${word.translation}`,
-                    )
-                  "
+                  @click="handleCopy(word)"
                 >
                   <svg
                     v-if="copyFeedbackId !== word.id"
@@ -201,25 +227,33 @@ const handleCopy = async (id: number, text: string) => {
               </div>
             </div>
 
-            <!-- Translation & Contextual Definition -->
-            <div class="space-y-1 rounded-xl border border-zinc-100 bg-zinc-50 p-3">
-              <p class="text-sm font-bold leading-snug text-teal-900">
-                {{ word.translation }}
-              </p>
-              <p
-                v-if="word.contextual_definition && word.contextual_definition !== word.translation"
-                class="text-xs leading-relaxed text-zinc-700"
-              >
-                {{ word.contextual_definition }}
-              </p>
-            </div>
-
-            <!-- Context Sentence Snippet -->
+            <!-- Distinct translations, each with its definitions and context sentences -->
             <div
-              v-if="word.context_sentence"
-              class="border-l-2 border-zinc-200 pl-1 text-xs italic text-zinc-500"
+              v-for="item in translations"
+              :key="item.translation"
+              data-testid="vocabulary-translation"
+              class="space-y-2.5"
             >
-              "{{ word.context_sentence }}"
+              <div class="space-y-1 rounded-xl border border-zinc-100 bg-zinc-50 p-3">
+                <p class="text-sm font-bold leading-snug text-teal-900">
+                  {{ item.translation }}
+                </p>
+                <p
+                  v-for="definition in item.definitions"
+                  :key="definition"
+                  class="text-xs leading-relaxed text-zinc-700"
+                >
+                  {{ definition }}
+                </p>
+              </div>
+
+              <div
+                v-for="context in item.contexts"
+                :key="context"
+                class="border-l-2 border-zinc-200 pl-1 text-xs italic text-zinc-500"
+              >
+                "{{ context }}"
+              </div>
             </div>
           </div>
         </div>

@@ -222,7 +222,9 @@
     "empty": "No saved translations yet.",
     "emptySubtitle": "Select any text while reading to translate and save terms.",
     "delete": "Remove",
-    "targetLanguage": "Target Language"
+    "targetLanguage": "Target Language",
+    "repeatCount": "Times added: {count}",
+    "fromBooks": "Books this word was added from"
   },
   "auth": {
     "signInWithGoogle": "Sign In with Google",
@@ -253,6 +255,12 @@
     "success": "Synced successfully"
   },
   "settings": {
+    "translationLanguageInterface": "App language: {language}",
+    "translationLanguage": "Translation language",
+    "translationLanguageDesc": "The language used to translate selected text, paragraphs and dictionary words.",
+    "bookTranslationLanguage": "Translation language for this book",
+    "bookTranslationLanguageDesc": "Applies to this book only and overrides the app setting.",
+    "translationLanguageAsApp": "Same as app settings: {language}",
     "title": "Settings",
     "account": "Google Account",
     "appTheme": "App Color Palette",

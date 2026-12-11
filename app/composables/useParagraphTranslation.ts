@@ -1,10 +1,9 @@
 import { onUnmounted, watch, type Ref } from 'vue';
 import { useSettingsStore } from '../stores/useSettingsStore';
-import { useAiStore } from '../stores/aiStore';
+import { useReaderStore } from '../stores/readerStore';
+import { useTranslationStore } from '../stores/translationStore';
 import { TranslationService } from '../services/translation/TranslationService';
 import { ParagraphTranslationDecorator } from '../services/translation/ParagraphTranslationDecorator';
-
-const DEFAULT_TARGET_LANGUAGE = 'uk';
 
 /**
  * Shows a floating Google Translate button next to the paragraph being read inside the given
@@ -12,9 +11,11 @@ const DEFAULT_TARGET_LANGUAGE = 'uk';
  */
 export function useParagraphTranslation(rootRef: Ref<HTMLElement | null>): void {
   const settingsStore = useSettingsStore();
-  const aiStore = useAiStore();
-  /** Translation target chosen in settings (shared with the selection translator). */
-  const targetLanguage = (): string => aiStore.settings.target_language || DEFAULT_TARGET_LANGUAGE;
+  const readerStore = useReaderStore();
+  const translationStore = useTranslationStore();
+  /** The open book's translation language, or the app-wide one (shared with the selection translator). */
+  const targetLanguage = (): string => translationStore.languageFor(readerStore.currentBook?.id);
+  void translationStore.init();
   const { t, locale } = useI18n();
   const translationService = TranslationService.getInstance();
   let decorator: ParagraphTranslationDecorator | null = null;
@@ -71,7 +72,7 @@ export function useParagraphTranslation(rootRef: Ref<HTMLElement | null>): void 
       rootRef,
       locale,
       // Restart on target change: the decorator caches translations per paragraph text.
-      () => aiStore.settings.target_language,
+      targetLanguage,
     ],
     () => {
       stop();

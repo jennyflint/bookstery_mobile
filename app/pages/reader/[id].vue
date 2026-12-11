@@ -21,6 +21,7 @@ import { useAppLifecycle } from '../../composables/useAppLifecycle';
 import { useTextSelection } from '../../composables/useTextSelection';
 import { loadBookBytesNative, readBookViaFilesystem } from '../../services/BookFileLoader';
 import { TranslationService } from '../../services/translation/TranslationService';
+import { useTranslationStore } from '../../stores/translationStore';
 import { SyncQueueService } from '../../services/sync/SyncQueueService';
 import { GoogleAuthService } from '../../services/auth/GoogleAuthService';
 import type { EnginePageTapDetail, EngineSelectionDetail, TranslationResult } from '../../types';
@@ -79,6 +80,7 @@ const {
   handleReaderTap,
 } = useTextSelection();
 const translationService = TranslationService.getInstance();
+const translationStore = useTranslationStore();
 
 watch(
   () => readerStore.currentThemeColors,
@@ -442,7 +444,8 @@ const handleTranslate = async (text: string) => {
   dismissSelection();
   const trimmed = text.trim();
   if (!trimmed) return;
-  const targetLang = aiStore.settings.target_language || 'uk';
+  await translationStore.init();
+  const targetLang = translationStore.languageFor(bookId);
 
   activeTranslationResult.value = {
     sourceText: trimmed,
@@ -774,6 +777,7 @@ defineExpose({
 
     <ThemeSettingsSheet
       :is-open="isSettingsOpen"
+      :book-id="bookId"
       @close="handleCloseSettings"
       @change-pagination="setPaginationMode"
     />

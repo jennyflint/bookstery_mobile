@@ -146,14 +146,14 @@ CREATE TABLE IF NOT EXISTS llm_settings (
   temperature REAL NOT NULL DEFAULT 0.5,
   max_tokens INTEGER NOT NULL DEFAULT 1000,
   is_enabled INTEGER NOT NULL DEFAULT 0 CHECK (is_enabled IN (0, 1)),
-  target_language TEXT DEFAULT 'uk',
+  target_language TEXT DEFAULT '',
   custom_system_prompt TEXT DEFAULT NULL,
   custom_prompts_json TEXT DEFAULT NULL,
   updated_at INTEGER NOT NULL
 );
 
 INSERT OR IGNORE INTO llm_settings (id, provider, api_key, base_url, model_id, temperature, max_tokens, is_enabled, target_language, updated_at)
-VALUES (1, 'openai', NULL, NULL, 'gpt-4o-mini', 0.5, 1000, 0, 'uk', 0);
+VALUES (1, 'openai', NULL, NULL, 'gpt-4o-mini', 0.5, 1000, 0, '', 0);
 
 CREATE TABLE IF NOT EXISTS ai_cache (
   id TEXT PRIMARY KEY,
@@ -195,12 +195,22 @@ CREATE TABLE IF NOT EXISTS vocabulary_words (
   synonyms_json TEXT,
   example_sentence TEXT,
   context_sentence TEXT,
-  created_at INTEGER NOT NULL
+  created_at INTEGER NOT NULL,
+  repeat_count INTEGER NOT NULL DEFAULT 1,
+  books_json TEXT DEFAULT NULL,
+  variants_json TEXT DEFAULT NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_vocab_created ON vocabulary_words(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_vocab_book ON vocabulary_words(book_id);
 `;
+
+/** Columns that let one row stand for every time the same word was added. */
+export const MIGRATION_ADD_VOCABULARY_MERGE_COLUMNS = [
+  'ALTER TABLE vocabulary_words ADD COLUMN repeat_count INTEGER NOT NULL DEFAULT 1;',
+  'ALTER TABLE vocabulary_words ADD COLUMN books_json TEXT DEFAULT NULL;',
+  'ALTER TABLE vocabulary_words ADD COLUMN variants_json TEXT DEFAULT NULL;',
+];
 
 /** Minimal SQLite connection surface used by the table-rebuild migrations. */
 interface MigrationDb {

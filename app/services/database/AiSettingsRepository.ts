@@ -15,7 +15,7 @@ const DEFAULT_SETTINGS: LlmSettingsRecord = {
   temperature: 0.5,
   max_tokens: 1000,
   is_enabled: 0,
-  target_language: 'uk',
+  target_language: '',
   custom_system_prompt: null,
   custom_prompts_json: null,
   updated_at: 0,
@@ -72,6 +72,8 @@ export class AiSettingsRepository {
           return {
             ...DEFAULT_SETTINGS,
             ...rows[0],
+            // A never-saved row still holds the old 'uk' seed, which the user did not choose.
+            ...(rows[0].updated_at ? {} : { target_language: '' }),
           };
         }
       } catch {}
@@ -95,7 +97,7 @@ export class AiSettingsRepository {
       temperature: partial.temperature ?? current.temperature,
       max_tokens: partial.max_tokens ?? current.max_tokens,
       is_enabled: partial.is_enabled ?? current.is_enabled,
-      target_language: partial.target_language ?? current.target_language ?? 'uk',
+      target_language: partial.target_language ?? current.target_language ?? '',
       custom_system_prompt: partial.custom_system_prompt !== undefined ? partial.custom_system_prompt : current.custom_system_prompt,
       custom_prompts_json: partial.custom_prompts_json !== undefined ? partial.custom_prompts_json : current.custom_prompts_json,
       updated_at: now,

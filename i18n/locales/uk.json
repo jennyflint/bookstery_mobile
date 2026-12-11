@@ -222,7 +222,9 @@
     "empty": "Словник порожній.",
     "emptySubtitle": "Виділяйте фрагменти тексту під час читання, щоб перекладати та зберігати їх.",
     "delete": "Видалити",
-    "targetLanguage": "Мова перекладу"
+    "targetLanguage": "Мова перекладу",
+    "repeatCount": "Додано разів: {count}",
+    "fromBooks": "Книги, з яких додано слово"
   },
   "auth": {
     "signInWithGoogle": "Увійти через Google",
@@ -253,6 +255,12 @@
     "success": "Синхронізовано успішно"
   },
   "settings": {
+    "translationLanguageInterface": "Мова застосунку: {language}",
+    "translationLanguage": "Мова перекладу",
+    "translationLanguageDesc": "Мова, якою перекладаються виділений текст, абзаци та слова в словнику.",
+    "bookTranslationLanguage": "Мова перекладу для цієї книги",
+    "bookTranslationLanguageDesc": "Діє лише в цій книзі та має перевагу над загальним налаштуванням.",
+    "translationLanguageAsApp": "Як у налаштуваннях: {language}",
     "title": "Налаштування",
     "account": "Обліковий запис Google",
     "appTheme": "Кольорова гама застосунку",

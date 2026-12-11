@@ -12,8 +12,16 @@ import {
   SCHEMA_AI_CHAT,
   SCHEMA_VOCABULARY,
   MIGRATION_ADD_HIGHLIGHT_POSITION_COLUMNS,
+  MIGRATION_ADD_VOCABULARY_MERGE_COLUMNS,
   migrateFormatCheckConstraints,
 } from './migrations';
+import {
+  findDuplicateVocabularyGroups,
+  getVocabularyBooks,
+  matchesVocabularySearch,
+  mergeVocabularyRecords,
+  normalizeVocabularyWord,
+} from '../dictionary/vocabularyMerge';
 import type {
   AiChatMessage,
   BookRecord,
@@ -37,7 +45,38 @@ const STORAGE_KEYS = {
   SCANNER_SETTINGS: 'bookstery_web_scanner_settings',
   LLM_SETTINGS: 'bookstery_web_llm_settings',
   AI_CACHE: 'bookstery_web_ai_cache',
+  VOCABULARY: 'bookstery_web_vocabulary',
 };
+
+/** Writable columns of `vocabulary_words`, in the order of `vocabularyValues`. */
+const VOCABULARY_COLUMNS = [
+  'book_id',
+  'book_title',
+  'word',
+  'lemma',
+  'part_of_speech',
+  'phonetic',
+  'translation',
+  'contextual_definition',
+  'general_definition',
+  'synonyms_json',
+  'example_sentence',
+  'context_sentence',
+  'created_at',
+  'repeat_count',
+  'books_json',
+  'variants_json',
+] as const;
+
+function vocabularyValues(record: VocabularyWordRecord): unknown[] {
+  return VOCABULARY_COLUMNS.map((column) =>
+    column === 'repeat_count' ? record.repeat_count || 1 : (record[column] ?? null),
+  );
+}
+
+const UPDATE_VOCABULARY_SQL = `UPDATE vocabulary_words SET ${VOCABULARY_COLUMNS.map(
+  (column) => `${column} = ?`,
+).join(', ')} WHERE id = ?;`;
 
 function readStorage<T>(key: string, defaultValue: T): T {
   if (typeof window === 'undefined') {
@@ -76,6 +115,8 @@ export class SqliteService {
   private isInitialized: boolean = false;
   private isNative: boolean = false;
   private readonly dbName: string = 'bookstery_db';
+  /** Serializes vocabulary writes so that two quick saves cannot create two rows. */
+  private vocabularyQueue: Promise<unknown> = Promise.resolve();
 
   static getInstance(): SqliteService {
     if (!SqliteService.instance) {
@@ -174,13 +215,25 @@ export class SqliteService {
         await this.db.execute(SCHEMA_VOCABULARY);
       } catch {}
 
+      for (const statement of MIGRATION_ADD_VOCABULARY_MERGE_COLUMNS) {
+        try {
+          await this.db.execute(statement);
+        } catch {
+          // Column already exists.
+        }
+      }
+
       try {
         await this.migrateDictionaryHistoryToVocabulary();
       } catch {}
 
       try {
+        await this.mergeDuplicateVocabularyWords();
+      } catch {}
+
+      try {
         await this.db.execute(
-          "ALTER TABLE llm_settings ADD COLUMN target_language TEXT DEFAULT 'uk';",
+          "ALTER TABLE llm_settings ADD COLUMN target_language TEXT DEFAULT '';",
         );
       } catch {}
 
@@ -634,7 +687,7 @@ export class SqliteService {
     const listAlt = readStorage<DictionaryItem[]>('bookstery_dictionary', []);
     const list = [...listWeb, ...listAlt];
     if (list.length > 0) {
-      const vocabItems = readStorage<VocabularyWordRecord[]>('bookstery_web_vocabulary', []);
+      const vocabItems = readStorage<VocabularyWordRecord[]>(STORAGE_KEYS.VOCABULARY, []);
       for (const item of list) {
         const exists = vocabItems.some(
           (v) =>
@@ -660,7 +713,7 @@ export class SqliteService {
           });
         }
       }
-      writeStorage('bookstery_web_vocabulary', vocabItems);
+      writeStorage(STORAGE_KEYS.VOCABULARY, vocabItems);
       writeStorage(STORAGE_KEYS.DICTIONARY, []);
       writeStorage('bookstery_dictionary', []);
     }
@@ -913,76 +966,121 @@ export class SqliteService {
   }
 
   async getVocabularyWords(bookId?: string, search?: string): Promise<VocabularyWordRecord[]> {
+    let items: VocabularyWordRecord[];
     if (this.isNative && this.db) {
       try {
-        let sql = 'SELECT * FROM vocabulary_words WHERE 1=1';
-        const params: unknown[] = [];
-        if (bookId) {
-          sql += ' AND book_id = ?';
-          params.push(bookId);
-        }
-        if (search && search.trim()) {
-          sql += ' AND (word LIKE ? OR translation LIKE ? OR contextual_definition LIKE ?)';
-          const term = `%${search.trim()}%`;
-          params.push(term, term, term);
-        }
-        sql += ' ORDER BY created_at DESC;';
-        return await this.querySql<VocabularyWordRecord>(sql, params);
+        items = await this.querySql<VocabularyWordRecord>(
+          'SELECT * FROM vocabulary_words ORDER BY created_at DESC;',
+        );
       } catch (err) {
         throw nativeDbError('getVocabularyWords', err);
       }
+    } else {
+      items = readStorage<VocabularyWordRecord[]>(STORAGE_KEYS.VOCABULARY, []).sort(
+        (a, b) => b.created_at - a.created_at,
+      );
     }
 
-    let items = readStorage<VocabularyWordRecord[]>('bookstery_web_vocabulary', []);
+    // Filtered here because books and alternative translations are stored as JSON.
     if (bookId) {
-      items = items.filter((i) => i.book_id === bookId);
+      items = items.filter((item) => getVocabularyBooks(item).some((book) => book.id === bookId));
     }
-    if (search && search.trim()) {
-      const q = search.trim().toLowerCase();
-      items = items.filter(
-        (i) =>
-          i.word.toLowerCase().includes(q) ||
-          i.translation.toLowerCase().includes(q) ||
-          i.contextual_definition.toLowerCase().includes(q),
-      );
+    if (search) {
+      items = items.filter((item) => matchesVocabularySearch(item, search));
     }
     return items;
   }
 
+  /**
+   * Adds a word to the vocabulary. A word that is already there (ignoring case and whitespace)
+   * is not duplicated: its counter grows and the book is added to its list.
+   * Returns the id of the entry.
+   */
   async saveVocabularyWord(word: Omit<VocabularyWordRecord, 'id'>): Promise<number> {
-    const id = Date.now();
+    const result = this.vocabularyQueue.then(() => this.upsertVocabularyWord(word));
+    this.vocabularyQueue = result.catch(() => {});
+    return await result;
+  }
+
+  private async upsertVocabularyWord(word: Omit<VocabularyWordRecord, 'id'>): Promise<number> {
+    const incoming: VocabularyWordRecord = {
+      ...word,
+      word: word.word.replace(/\s+/g, ' ').trim(),
+    };
+    const key = normalizeVocabularyWord(incoming.word);
+
     if (this.isNative && this.db) {
       try {
-        const query = `
-          INSERT INTO vocabulary_words (book_id, book_title, word, lemma, part_of_speech, phonetic, translation, contextual_definition, general_definition, synonyms_json, example_sentence, context_sentence, created_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
-        `;
-        await this.runSql(query, [
-          word.book_id || null,
-          word.book_title || null,
-          word.word,
-          word.lemma || null,
-          word.part_of_speech || null,
-          word.phonetic || null,
-          word.translation,
-          word.contextual_definition,
-          word.general_definition || null,
-          word.synonyms_json || null,
-          word.example_sentence || null,
-          word.context_sentence || null,
-          word.created_at,
-        ]);
-        return id;
+        const existing = (await this.getVocabularyWords()).find(
+          (item) => normalizeVocabularyWord(item.word) === key,
+        );
+        if (existing?.id !== undefined) {
+          const merged = mergeVocabularyRecords([existing, incoming]);
+          await this.db.run(UPDATE_VOCABULARY_SQL, [...vocabularyValues(merged), existing.id]);
+          return existing.id;
+        }
+        const result = await this.db.run(
+          `INSERT INTO vocabulary_words (${VOCABULARY_COLUMNS.join(', ')}) VALUES (${VOCABULARY_COLUMNS.map(() => '?').join(', ')});`,
+          vocabularyValues(mergeVocabularyRecords([incoming])),
+        );
+        return result.changes?.lastId ?? 0;
       } catch (err) {
         throw nativeDbError('saveVocabularyWord', err);
       }
     }
 
-    const items = readStorage<VocabularyWordRecord[]>('bookstery_web_vocabulary', []);
-    const record: VocabularyWordRecord = { id, ...word };
-    items.unshift(record);
-    writeStorage('bookstery_web_vocabulary', items);
+    const items = readStorage<VocabularyWordRecord[]>(STORAGE_KEYS.VOCABULARY, []);
+    const index = items.findIndex((item) => normalizeVocabularyWord(item.word) === key);
+    const existing = items[index];
+    if (existing?.id !== undefined) {
+      items[index] = mergeVocabularyRecords([existing, incoming]);
+      writeStorage(STORAGE_KEYS.VOCABULARY, items);
+      return existing.id;
+    }
+    const id = items.reduce((next, item) => Math.max(next, (item.id ?? 0) + 1), Date.now());
+    items.unshift({ ...mergeVocabularyRecords([incoming]), id });
+    writeStorage(STORAGE_KEYS.VOCABULARY, items);
     return id;
+  }
+
+  /** Merges duplicate entries saved by earlier versions. Safe to run repeatedly. */
+  async mergeDuplicateVocabularyWords(): Promise<void> {
+    if (this.isNative && this.db) {
+      try {
+        const groups = findDuplicateVocabularyGroups(await this.getVocabularyWords());
+        for (const group of groups) {
+          const merged = mergeVocabularyRecords(group);
+          const removedIds = group.map((item) => item.id).filter((id) => id !== merged.id);
+          // One transaction: the duplicates disappear only if the merged row is written.
+          await this.db.executeSet(
+            [
+              {
+                statement: UPDATE_VOCABULARY_SQL,
+                values: [...vocabularyValues(merged), merged.id],
+              },
+              {
+                statement: `DELETE FROM vocabulary_words WHERE id IN (${removedIds.map(() => '?').join(', ')});`,
+                values: removedIds,
+              },
+            ],
+            true,
+          );
+        }
+        return;
+      } catch (err) {
+        throw nativeDbError('mergeDuplicateVocabularyWords', err);
+      }
+    }
+
+    const items = readStorage<VocabularyWordRecord[]>(STORAGE_KEYS.VOCABULARY, []);
+    const groups = findDuplicateVocabularyGroups(items);
+    if (groups.length === 0) return;
+
+    const removed = new Set(groups.flat());
+    writeStorage(STORAGE_KEYS.VOCABULARY, [
+      ...items.filter((item) => !removed.has(item)),
+      ...groups.map(mergeVocabularyRecords),
+    ]);
   }
 
   async deleteVocabularyWord(id: number): Promise<void> {
@@ -995,9 +1093,9 @@ export class SqliteService {
       }
     }
 
-    const items = readStorage<VocabularyWordRecord[]>('bookstery_web_vocabulary', []);
+    const items = readStorage<VocabularyWordRecord[]>(STORAGE_KEYS.VOCABULARY, []);
     const filtered = items.filter((i) => i.id !== id);
-    writeStorage('bookstery_web_vocabulary', filtered);
+    writeStorage(STORAGE_KEYS.VOCABULARY, filtered);
   }
 
   async close(): Promise<void> {

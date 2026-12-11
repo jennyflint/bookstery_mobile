@@ -2,6 +2,7 @@ import { streamText, generateText } from 'ai';
 import { Network } from '@capacitor/network';
 import { LlmProviderFactory } from './LlmProviderFactory';
 import { AiSettingsRepository } from '../database/AiSettingsRepository';
+import { getTranslationLanguageName } from '../translation/languages';
 import type {
   AiChatMessage,
   DictionaryEntry,
@@ -193,7 +194,7 @@ Instructions:
     }
 
     const targetLang = options.targetLanguage || settings.target_language || 'uk';
-    const langName = targetLang === 'uk' ? 'Ukrainian' : targetLang === 'en' ? 'English' : targetLang;
+    const langName = getTranslationLanguageName(targetLang);
 
     const system = `You are an expert bilingual lexicographer and literary context analyst.
 Your task is to analyze a word or phrase within its exact literary sentence context and produce a structured linguistic breakdown.

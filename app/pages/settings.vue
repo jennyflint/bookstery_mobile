@@ -17,6 +17,7 @@ import GoogleSignInButton from '../components/auth/GoogleSignInButton.vue';
 import SyncStatusBadge from '../components/common/SyncStatusBadge.vue';
 import ScanDirectoriesSettings from '../components/settings/ScanDirectoriesSettings.vue';
 import ScreenControlSettings from '../components/settings/ScreenControlSettings.vue';
+import TranslationLanguageSettings from '../components/settings/TranslationLanguageSettings.vue';
 import AiSettingsModal from '../components/ai/AiSettingsModal.vue';
 import AppTabBar from '../components/layout/AppTabBar.vue';
 import { useAiStore } from '../stores/aiStore';
@@ -607,6 +608,8 @@ const handleResetAllToDefault = () => {
           />
         </div>
       </section>
+
+      <TranslationLanguageSettings />
 
       <ScreenControlSettings />
 

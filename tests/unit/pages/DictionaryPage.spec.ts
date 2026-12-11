@@ -126,6 +126,61 @@ describe('DictionaryPage', () => {
     expect(cards[0].text()).toContain('wisdom');
   });
 
+  it('shows a merged word once with its counter, books and translations', async () => {
+    const store = useDictionaryStore();
+    vi.spyOn(store, 'loadAll').mockImplementation(async () => {});
+    const base = {
+      lemma: null,
+      part_of_speech: null,
+      phonetic: null,
+      general_definition: null,
+      synonyms_json: null,
+      example_sentence: null,
+      context_sentence: null,
+      created_at: Date.now(),
+    };
+    store.vocabularyWords = [
+      {
+        ...base,
+        id: 1,
+        book_id: 'book-2',
+        book_title: 'Book Two',
+        word: 'courage',
+        translation: 'мужність',
+        contextual_definition: 'мужність',
+        repeat_count: 3,
+        books_json: JSON.stringify([
+          { id: 'book-2', title: 'Book Two' },
+          { id: 'book-1', title: 'Book One' },
+        ]),
+        variants_json: JSON.stringify([
+          { ...base, translation: 'Mut', contextual_definition: 'Mut' },
+        ]),
+      },
+    ];
+
+    const wrapper = mount(DictionaryPage, {
+      global: {
+        stubs: {
+          NuxtLink: { template: '<a><slot /></a>' },
+          LanguageSwitcher: { template: '<div />' },
+        },
+      },
+    });
+    await flushPromises();
+
+    expect(wrapper.findAll('[data-testid="vocabulary-card"]')).toHaveLength(1);
+    expect(wrapper.find('[data-testid="vocabulary-repeat-count"]').text()).toBe('×3');
+    expect(wrapper.findAll('[data-testid="vocabulary-book"]').map((b) => b.text())).toEqual([
+      'Book Two',
+      'Book One',
+    ]);
+    expect(wrapper.findAll('[data-testid="vocabulary-translation"]').map((t) => t.text())).toEqual([
+      'мужність',
+      'Mut',
+    ]);
+  });
+
   it('handles word deletion', async () => {
     const store = useDictionaryStore();
     vi.spyOn(store, 'loadAll').mockImplementation(async () => {});

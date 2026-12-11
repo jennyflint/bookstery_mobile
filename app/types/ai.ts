@@ -85,6 +85,34 @@ export interface DictionaryEntry {
   createdAt: number;
 }
 
+/** A book a vocabulary word was added from. */
+export interface VocabularyBookRef {
+  id: string | null;
+  title: string | null;
+}
+
+/** One saved meaning of a vocabulary word. */
+export type VocabularySense = Pick<
+  VocabularyWordRecord,
+  | 'lemma'
+  | 'part_of_speech'
+  | 'phonetic'
+  | 'translation'
+  | 'contextual_definition'
+  | 'general_definition'
+  | 'synonyms_json'
+  | 'example_sentence'
+  | 'context_sentence'
+  | 'created_at'
+>;
+
+/** A distinct translation of a word with its definitions and example contexts. */
+export interface VocabularyTranslationGroup {
+  translation: string;
+  definitions: string[];
+  contexts: string[];
+}
+
 export interface VocabularyWordRecord {
   id?: number;
   book_id: string | null;
@@ -100,4 +128,10 @@ export interface VocabularyWordRecord {
   example_sentence: string | null;
   context_sentence: string | null;
   created_at: number;
+  /** How many times the word was added; absent means once. */
+  repeat_count?: number;
+  /** JSON array of `VocabularyBookRef`: every book the word was added from. */
+  books_json?: string | null;
+  /** JSON array of `VocabularySense`: saved meanings other than the primary one. */
+  variants_json?: string | null;
 }

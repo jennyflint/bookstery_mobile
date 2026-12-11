@@ -1,6 +1,10 @@
 import { defineStore } from 'pinia';
 import { SqliteService } from '../services/database/SqliteService';
 import { TranslationService } from '../services/translation/TranslationService';
+import {
+  getVocabularyBooks,
+  matchesVocabularySearch,
+} from '../services/dictionary/vocabularyMerge';
 import type { DictionaryItem, TranslationResult, VocabularyWordRecord } from '../types';
 
 export const useDictionaryStore = defineStore('dictionary', {
@@ -18,8 +22,10 @@ export const useDictionaryStore = defineStore('dictionary', {
     uniqueBooks(state): { id: string; title: string }[] {
       const map = new Map<string, string>();
       for (const v of state.vocabularyWords) {
-        if (v.book_id && v.book_title) {
-          map.set(v.book_id, v.book_title);
+        for (const book of getVocabularyBooks(v)) {
+          if (book.id && book.title) {
+            map.set(book.id, book.title);
+          }
         }
       }
       return Array.from(map.entries()).map(([id, title]) => ({ id, title }));
@@ -28,18 +34,12 @@ export const useDictionaryStore = defineStore('dictionary', {
     filteredVocabulary(state): VocabularyWordRecord[] {
       let result = state.vocabularyWords;
       if (state.selectedBookFilter) {
-        result = result.filter((item) => item.book_id === state.selectedBookFilter);
+        result = result.filter((item) =>
+          getVocabularyBooks(item).some((book) => book.id === state.selectedBookFilter),
+        );
       }
       if (state.searchQuery.trim()) {
-        const q = state.searchQuery.trim().toLowerCase();
-        result = result.filter(
-          (item) =>
-            item.word.toLowerCase().includes(q) ||
-            item.translation.toLowerCase().includes(q) ||
-            item.contextual_definition.toLowerCase().includes(q) ||
-            (item.lemma && item.lemma.toLowerCase().includes(q)) ||
-            (item.general_definition && item.general_definition.toLowerCase().includes(q)),
-        );
+        result = result.filter((item) => matchesVocabularySearch(item, state.searchQuery));
       }
       return result;
     },
@@ -52,6 +52,7 @@ export const useDictionaryStore = defineStore('dictionary', {
         const sqlite = SqliteService.getInstance();
         await sqlite.init();
         await sqlite.migrateDictionaryHistoryToVocabulary();
+        await sqlite.mergeDuplicateVocabularyWords();
         await this.loadVocabulary();
       } finally {
         this.isLoading = false;
@@ -111,10 +112,10 @@ export const useDictionaryStore = defineStore('dictionary', {
         created_at: Date.now(),
       };
 
-      const newId = await sqlite.saveVocabularyWord(wordRecord);
-      const fullRecord: VocabularyWordRecord = { id: newId, ...wordRecord };
-      this.vocabularyWords.unshift(fullRecord);
-      return newId;
+      const id = await sqlite.saveVocabularyWord(wordRecord);
+      // Reloaded because the word may have been merged into an existing entry.
+      this.vocabularyWords = await sqlite.getVocabularyWords();
+      return id;
     },
 
     async translate(

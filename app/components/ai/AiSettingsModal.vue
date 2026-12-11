@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue';
+import { ref, computed, onMounted, watch } from 'vue';
 import { useAiStore, DEFAULT_QUICK_PROMPTS } from '../../stores/aiStore';
+import { useTranslationStore } from '../../stores/translationStore';
+import { useTranslationLanguageOptions } from '../../composables/useTranslationLanguageOptions';
 import {
   AI_PROVIDER_PRESETS,
   CUSTOM_ENDPOINT_PRESETS,
@@ -27,7 +29,7 @@ const modelId = ref('gpt-4o-mini');
 const customModelId = ref('');
 const temperature = ref(0.5);
 const maxTokens = ref(1000);
-const targetLanguage = ref('uk');
+const targetLanguage = ref('');
 const customSystemPrompt = ref('');
 const showKey = ref(false);
 
@@ -71,14 +73,16 @@ const providers: { id: LlmProviderType; name: string }[] = [
   { id: 'custom', name: 'Custom (OpenAI-Compatible)' },
 ];
 
-const targetLanguages = [
-  { code: 'uk', label: 'Українська (Ukrainian)' },
-  { code: 'en', label: 'English' },
-  { code: 'de', label: 'Deutsch (German)' },
-  { code: 'fr', label: 'Français (French)' },
-  { code: 'es', label: 'Español (Spanish)' },
-  { code: 'pl', label: 'Polski (Polish)' },
-];
+const { options: targetLanguages, labelFor } = useTranslationLanguageOptions();
+const translationStore = useTranslationStore();
+
+// The language can also be changed on the settings page while this modal stays mounted.
+watch(
+  () => aiStore.settings.target_language,
+  (code) => {
+    targetLanguage.value = code || '';
+  },
+);
 
 const availablePresets = computed(() => {
   return AI_PROVIDER_PRESETS[provider.value] || [];
@@ -97,7 +101,7 @@ const syncFromStore = () => {
   customModelId.value = aiStore.settings.model_id;
   temperature.value = aiStore.settings.temperature;
   maxTokens.value = aiStore.settings.max_tokens;
-  targetLanguage.value = aiStore.settings.target_language || 'uk';
+  targetLanguage.value = aiStore.settings.target_language || '';
   customSystemPrompt.value = aiStore.settings.custom_system_prompt || '';
   testResult.value = null;
   fetchError.value = null;
@@ -462,6 +466,13 @@ const handleResetPrompts = async () => {
             data-testid="ai-target-lang-select"
             class="w-full rounded-2xl border border-gray-300 bg-white px-4 py-2.5 text-sm text-gray-900 focus:border-[#3E5725] focus:outline-hidden"
           >
+            <option value="">
+              {{
+                t('settings.translationLanguageInterface', {
+                  language: labelFor(translationStore.interfaceLanguage),
+                })
+              }}
+            </option>
             <option v-for="lang in targetLanguages" :key="lang.code" :value="lang.code">
               {{ lang.label }}
             </option>

@@ -5,6 +5,7 @@ import { AiAssistantService } from '../services/ai/AiAssistantService';
 import { AiClientService } from '../services/ai/AiClientService';
 import { SqliteService } from '../services/database/SqliteService';
 import { TranslationService } from '../services/translation/TranslationService';
+import { useTranslationStore } from './translationStore';
 import type {
   AiChatMessage,
   AiPromptType,
@@ -50,7 +51,7 @@ export const useAiStore = defineStore('ai', {
       temperature: 0.5,
       max_tokens: 1000,
       is_enabled: 0,
-      target_language: 'uk',
+      target_language: '',
       custom_system_prompt: null,
       custom_prompts_json: null,
       updated_at: 0,
@@ -417,7 +418,7 @@ export const useAiStore = defineStore('ai', {
           word: params.word.trim(),
           contextSentence: params.contextSentence.trim(),
           bookTitle: params.bookTitle,
-          targetLanguage: this.settings.target_language || 'uk',
+          targetLanguage: useTranslationStore().languageFor(params.bookId),
         });
 
         entry.bookId = params.bookId;

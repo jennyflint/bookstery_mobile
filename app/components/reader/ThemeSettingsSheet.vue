@@ -4,9 +4,12 @@ import { useReaderStore } from '../../stores/readerStore';
 import type { ReaderPaginationMode, ReaderTheme } from '../../types';
 import SyncButton from '../common/SyncButton.vue';
 import ScreenControlSettings from '../settings/ScreenControlSettings.vue';
+import TranslationLanguageSettings from '../settings/TranslationLanguageSettings.vue';
 
 defineProps<{
   isOpen: boolean;
+  /** Open book; enables the per-book translation language choice. */
+  bookId?: string;
 }>();
 
 const emit = defineEmits<{
@@ -364,6 +367,9 @@ const decreaseFont = () => {
           </button>
         </div>
       </div>
+
+      <!-- Translation language for this book -->
+      <TranslationLanguageSettings v-if="bookId" :book-id="bookId" />
 
       <!-- Screen & Hardware Controls -->
       <ScreenControlSettings :compact="true" />
