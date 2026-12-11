@@ -232,6 +232,8 @@ export interface TranslationResult {
   translatedText: string;
   sourceLang: string;
   targetLang: string;
+  /** Pronunciation of the source text; only provided for words and short phrases. */
+  phonetic?: string;
   error?: boolean;
 }
 export * from './navigation';

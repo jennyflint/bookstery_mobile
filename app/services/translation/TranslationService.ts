@@ -22,6 +22,16 @@ export class TranslationRequestError extends Error {
 export const TRANSLATION_RATE_LIMIT_COOLDOWN_MS = 5 * 60 * 1000;
 const RATE_LIMIT_STORAGE_KEY = 'bookstery_translation_rate_limited_until';
 
+/** Longest text, in words and characters, worth asking a transcription for. */
+const TRANSCRIPTION_MAX_WORDS = 4;
+const TRANSCRIPTION_MAX_LENGTH = 60;
+
+function wantsTranscription(text: string): boolean {
+  return (
+    text.length <= TRANSCRIPTION_MAX_LENGTH && text.split(' ').length <= TRANSCRIPTION_MAX_WORDS
+  );
+}
+
 /** Messages browsers use for a fetch() that failed at the network / CORS level. */
 const FETCH_FAILURE_MESSAGE = /failed to fetch|load failed|networkerror|network request failed/i;
 
@@ -111,11 +121,12 @@ export class TranslationService {
     chunk: string,
     targetLang: string,
     sourceLang: string,
-  ): Promise<{ translatedText: string; detectedSource: string }> {
+    withTranscription: boolean = false,
+  ): Promise<{ translatedText: string; detectedSource: string; phonetic: string }> {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 10000);
 
-    const baseUrl = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${sourceLang}&tl=${targetLang}&dt=t`;
+    const baseUrl = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${sourceLang}&tl=${targetLang}&dt=t${withTranscription ? '&dt=rm' : ''}`;
 
     try {
       let response: Response;
@@ -171,11 +182,15 @@ export class TranslationService {
       const json = await response.json();
       let translated = '';
       let detectedSource = sourceLang;
+      let phonetic = '';
 
       if (Array.isArray(json) && Array.isArray(json[0])) {
         for (const segment of json[0]) {
           if (Array.isArray(segment) && typeof segment[0] === 'string') {
             translated += segment[0];
+          } else if (withTranscription && Array.isArray(segment) && typeof segment[3] === 'string') {
+            // The `dt=rm` segment: [null, null, translation romanized, source pronunciation].
+            phonetic = segment[3].trim();
           }
         }
       }
@@ -187,6 +202,7 @@ export class TranslationService {
       return {
         translatedText: translated,
         detectedSource,
+        phonetic,
       };
     } finally {
       clearTimeout(timeoutId);
@@ -211,9 +227,14 @@ export class TranslationService {
     const chunks = this.splitIntoChunks(trimmed, 450);
     const translatedSegments: string[] = [];
     let detectedSource = sourceLang;
+    let phonetic = '';
+    const withTranscription = wantsTranscription(trimmed);
 
     for (const chunk of chunks) {
-      const result = await this.translateChunk(chunk, targetLang, sourceLang);
+      const result = await this.translateChunk(chunk, targetLang, sourceLang, withTranscription);
+      if (result.phonetic) {
+        phonetic = `/${result.phonetic}/`;
+      }
       if (result.translatedText) {
         translatedSegments.push(result.translatedText.trim());
       }
@@ -227,6 +248,7 @@ export class TranslationService {
       translatedText: translatedSegments.join(' '),
       sourceLang: detectedSource,
       targetLang,
+      ...(phonetic ? { phonetic } : {}),
     };
   }
 

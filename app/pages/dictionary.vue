@@ -4,6 +4,7 @@ import { useDictionaryStore } from '../stores/dictionaryStore';
 import { TranslationService } from '../services/translation/TranslationService';
 import {
   getVocabularyBooks,
+  getVocabularyPhonetic,
   getVocabularyTranslations,
 } from '../services/dictionary/vocabularyMerge';
 import type { VocabularyWordRecord } from '../types/ai';
@@ -19,6 +20,7 @@ const copyFeedbackId = ref<number | null>(null);
 const entries = computed(() =>
   dictionaryStore.filteredVocabulary.map((word) => ({
     word,
+    phonetic: getVocabularyPhonetic(word),
     translations: getVocabularyTranslations(word),
     bookTitles: getVocabularyBooks(word).flatMap((book) => (book.title ? [book.title] : [])),
   })),
@@ -120,7 +122,7 @@ const handleCopy = async (word: VocabularyWordRecord) => {
           class="space-y-3"
         >
           <div
-            v-for="{ word, translations, bookTitles } in entries"
+            v-for="{ word, phonetic, translations, bookTitles } in entries"
             :key="word.id"
             data-testid="vocabulary-card"
             class="app-card space-y-2.5 rounded-2xl border border-zinc-200/70 bg-white p-4"
@@ -131,9 +133,10 @@ const handleCopy = async (word: VocabularyWordRecord) => {
                 <div class="flex flex-wrap items-baseline gap-2">
                   <h3 class="text-base font-extrabold text-zinc-900">{{ word.word }}</h3>
                   <span
-                    v-if="word.phonetic"
+                    v-if="phonetic"
+                    data-testid="vocabulary-phonetic"
                     class="font-mono text-xs text-zinc-500"
-                    >{{ word.phonetic }}</span
+                    >{{ phonetic }}</span
                   >
                   <span
                     v-if="word.part_of_speech"

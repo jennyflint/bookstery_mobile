@@ -154,7 +154,7 @@ describe('DictionaryPage', () => {
           { id: 'book-1', title: 'Book One' },
         ]),
         variants_json: JSON.stringify([
-          { ...base, translation: 'Mut', contextual_definition: 'Mut' },
+          { ...base, translation: 'Mut', contextual_definition: 'Mut', phonetic: '/ˈkərij/' },
         ]),
       },
     ];
@@ -171,6 +171,8 @@ describe('DictionaryPage', () => {
 
     expect(wrapper.findAll('[data-testid="vocabulary-card"]')).toHaveLength(1);
     expect(wrapper.find('[data-testid="vocabulary-repeat-count"]').text()).toBe('×3');
+    // The primary sense has no transcription, so the one from another sense is shown.
+    expect(wrapper.find('[data-testid="vocabulary-phonetic"]').text()).toBe('/ˈkərij/');
     expect(wrapper.findAll('[data-testid="vocabulary-book"]').map((b) => b.text())).toEqual([
       'Book Two',
       'Book One',

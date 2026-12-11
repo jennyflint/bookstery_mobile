@@ -69,6 +69,11 @@ export function getVocabularySenses(record: VocabularyWordRecord): VocabularySen
   return [toSense(record), ...parseList<VocabularySense>(record.variants_json)];
 }
 
+/** The transcription of the newest sense that has one; not every source provides it. */
+export function getVocabularyPhonetic(record: VocabularyWordRecord): string | null {
+  return getVocabularySenses(record).find((sense) => sense.phonetic)?.phonetic ?? null;
+}
+
 const DETAIL_FIELDS = [
   'lemma',
   'part_of_speech',

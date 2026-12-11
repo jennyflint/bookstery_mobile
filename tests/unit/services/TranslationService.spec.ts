@@ -46,7 +46,7 @@ describe('TranslationService', () => {
 
       expect(fetchSpy).toHaveBeenCalledTimes(1);
       const [url, options] = fetchSpy.mock.calls[0];
-      expect(url).toContain('https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=uk&dt=t&q=Hello%20World');
+      expect(url).toContain('https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=uk&dt=t&dt=rm&q=Hello%20World');
       expect((options as RequestInit | undefined)?.method).toBeUndefined(); // Default GET
       expect(res).toEqual({
         sourceText: 'Hello World',
@@ -54,6 +54,26 @@ describe('TranslationService', () => {
         sourceLang: 'en',
         targetLang: 'uk',
       });
+    });
+
+    it('returns the transcription Google sends for a single word', async () => {
+      vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => [
+          [
+            ['мужність', 'courage', null, null, 3],
+            [null, null, 'muzhnistʹ', 'ˈkərij'],
+          ],
+          null,
+          'en',
+        ],
+      } as Response);
+
+      const res = await service.translateText('courage', 'uk', 'en');
+
+      expect(res.translatedText).toBe('мужність');
+      expect(res.phonetic).toBe('/ˈkərij/');
     });
 
     it('falls back to POST when GET fails for short text (<= 350 chars)', async () => {
@@ -76,7 +96,7 @@ describe('TranslationService', () => {
 
       expect(fetchSpy).toHaveBeenCalledTimes(2);
       const [postUrl, postOptions] = fetchSpy.mock.calls[1];
-      expect(postUrl).toBe('https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=uk&dt=t');
+      expect(postUrl).toBe('https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=uk&dt=t&dt=rm');
       expect(postOptions?.method).toBe('POST');
       expect(postOptions?.body).toBe('q=Hello');
       expect(res.translatedText).toBe('Привіт');

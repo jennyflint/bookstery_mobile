@@ -71,6 +71,16 @@ describe('useDictionaryStore', () => {
     expect(store.filteredVocabulary[0].word).toBe('banana');
   });
 
+  it('should save the transcription and add it to a word saved without one', async () => {
+    const store = useDictionaryStore();
+    await store.saveTranslatedWord('courage', 'мужність');
+    await store.saveTranslatedWord('courage', 'мужність', null, null, '/ˈkərij/');
+
+    expect(store.vocabularyWords).toHaveLength(1);
+    expect(store.vocabularyWords[0]!.phonetic).toBe('/ˈkərij/');
+    expect(store.vocabularyWords[0]!.variants_json).toBeNull();
+  });
+
   it('should delete word from vocabulary', async () => {
     const store = useDictionaryStore();
     const id = await store.saveTranslatedWord('ephemeral', 'ефемерний');

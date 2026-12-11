@@ -45,6 +45,8 @@ const handleSaveToDictionary = async () => {
       props.result.sourceText,
       props.result.translatedText,
       props.bookId || null,
+      null,
+      props.result.phonetic || null,
     );
     emit('close');
   }

@@ -86,6 +86,7 @@ export const useDictionaryStore = defineStore('dictionary', {
       translatedText: string,
       bookId: string | null = null,
       bookTitle: string | null = null,
+      phonetic: string | null = null,
     ): Promise<number> {
       const sqlite = SqliteService.getInstance();
       await sqlite.init();
@@ -102,7 +103,7 @@ export const useDictionaryStore = defineStore('dictionary', {
         word: sourceText.trim(),
         lemma: null,
         part_of_speech: null,
-        phonetic: null,
+        phonetic,
         translation: translatedText.trim(),
         contextual_definition: translatedText.trim(),
         general_definition: null,
@@ -136,6 +137,7 @@ export const useDictionaryStore = defineStore('dictionary', {
             result.translatedText,
             bookId,
             bookTitle,
+            result.phonetic,
           );
         }
         return result;
