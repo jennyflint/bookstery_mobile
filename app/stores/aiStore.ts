@@ -456,6 +456,8 @@ export const useAiStore = defineStore('ai', {
         example_sentence: this.dictionaryEntry.exampleSentence || null,
         context_sentence: this.dictionaryEntry.contextSentence || null,
         created_at: Date.now(),
+        source_lang: this.dictionaryEntry.sourceLang || null,
+        target_lang: this.dictionaryEntry.targetLang || null,
       };
 
       const newId = await sqlite.saveVocabularyWord(wordRecord);

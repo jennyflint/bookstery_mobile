@@ -11,7 +11,9 @@ import {
   SCHEMA_AI,
   SCHEMA_AI_CHAT,
   SCHEMA_VOCABULARY,
+  SCHEMA_VOCABULARY_REVIEWS,
   MIGRATION_ADD_HIGHLIGHT_POSITION_COLUMNS,
+  MIGRATION_ADD_VOCABULARY_LANGUAGE_COLUMNS,
   MIGRATION_ADD_VOCABULARY_MERGE_COLUMNS,
   migrateFormatCheckConstraints,
 } from './migrations';
@@ -29,6 +31,7 @@ import type {
   SyncQueueItem,
   SyncStatus,
   UserSession,
+  VocabularyReviewRecord,
   VocabularyWordRecord,
 } from '../../types';
 
@@ -46,6 +49,7 @@ const STORAGE_KEYS = {
   LLM_SETTINGS: 'bookstery_web_llm_settings',
   AI_CACHE: 'bookstery_web_ai_cache',
   VOCABULARY: 'bookstery_web_vocabulary',
+  VOCABULARY_REVIEWS: 'bookstery_web_vocabulary_reviews',
 };
 
 /** Writable columns of `vocabulary_words`, in the order of `vocabularyValues`. */
@@ -66,6 +70,8 @@ const VOCABULARY_COLUMNS = [
   'repeat_count',
   'books_json',
   'variants_json',
+  'source_lang',
+  'target_lang',
 ] as const;
 
 function vocabularyValues(record: VocabularyWordRecord): unknown[] {
@@ -215,7 +221,14 @@ export class SqliteService {
         await this.db.execute(SCHEMA_VOCABULARY);
       } catch {}
 
-      for (const statement of MIGRATION_ADD_VOCABULARY_MERGE_COLUMNS) {
+      try {
+        await this.db.execute(SCHEMA_VOCABULARY_REVIEWS);
+      } catch {}
+
+      for (const statement of [
+        ...MIGRATION_ADD_VOCABULARY_MERGE_COLUMNS,
+        ...MIGRATION_ADD_VOCABULARY_LANGUAGE_COLUMNS,
+      ]) {
         try {
           await this.db.execute(statement);
         } catch {
@@ -676,6 +689,8 @@ export class SqliteService {
               example_sentence: null,
               context_sentence: null,
               created_at: item.created_at || Date.now(),
+              source_lang: item.source_lang,
+              target_lang: item.target_lang,
             });
           }
           await this.db.run('DELETE FROM dictionary_history;');
@@ -710,6 +725,8 @@ export class SqliteService {
             example_sentence: null,
             context_sentence: null,
             created_at: item.created_at || Date.now(),
+            source_lang: item.source_lang,
+            target_lang: item.target_lang,
           });
         }
       }
@@ -749,6 +766,8 @@ export class SqliteService {
       example_sentence: null,
       context_sentence: null,
       created_at: item.created_at || Date.now(),
+      source_lang: item.source_lang,
+      target_lang: item.target_lang,
     });
   }
 
@@ -1096,6 +1115,51 @@ export class SqliteService {
     const items = readStorage<VocabularyWordRecord[]>(STORAGE_KEYS.VOCABULARY, []);
     const filtered = items.filter((i) => i.id !== id);
     writeStorage(STORAGE_KEYS.VOCABULARY, filtered);
+    const reviews = readStorage<VocabularyReviewRecord[]>(STORAGE_KEYS.VOCABULARY_REVIEWS, []);
+    writeStorage(
+      STORAGE_KEYS.VOCABULARY_REVIEWS,
+      reviews.filter((review) => review.word_id !== id),
+    );
+  }
+
+  async getVocabularyReviews(): Promise<VocabularyReviewRecord[]> {
+    if (this.isNative && this.db) {
+      try {
+        return await this.querySql<VocabularyReviewRecord>('SELECT * FROM vocabulary_reviews;');
+      } catch (err) {
+        throw nativeDbError('getVocabularyReviews', err);
+      }
+    }
+    return readStorage<VocabularyReviewRecord[]>(STORAGE_KEYS.VOCABULARY_REVIEWS, []);
+  }
+
+  async saveVocabularyReview(review: VocabularyReviewRecord): Promise<void> {
+    if (this.isNative && this.db) {
+      try {
+        await this.runSql(
+          `INSERT OR REPLACE INTO vocabulary_reviews
+             (word_id, box, due_at, last_reviewed_at, correct_count, wrong_count)
+           VALUES (?, ?, ?, ?, ?, ?);`,
+          [
+            review.word_id,
+            review.box,
+            review.due_at,
+            review.last_reviewed_at,
+            review.correct_count,
+            review.wrong_count,
+          ],
+        );
+        return;
+      } catch (err) {
+        throw nativeDbError('saveVocabularyReview', err);
+      }
+    }
+
+    const reviews = readStorage<VocabularyReviewRecord[]>(STORAGE_KEYS.VOCABULARY_REVIEWS, []);
+    writeStorage(STORAGE_KEYS.VOCABULARY_REVIEWS, [
+      ...reviews.filter((item) => item.word_id !== review.word_id),
+      review,
+    ]);
   }
 
   async close(): Promise<void> {

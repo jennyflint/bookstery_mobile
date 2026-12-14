@@ -1,25 +1,37 @@
 <script setup lang="ts">
 import { computed, ref, onMounted } from 'vue';
 import { useDictionaryStore } from '../stores/dictionaryStore';
+import { useVocabularyPracticeStore } from '../stores/vocabularyPracticeStore';
 import { TranslationService } from '../services/translation/TranslationService';
 import {
   getVocabularyBooks,
   getVocabularyPhonetic,
   getVocabularyTranslations,
 } from '../services/dictionary/vocabularyMerge';
+import { useLanguageName } from '../composables/useLanguageName';
 import type { VocabularyWordRecord } from '../types/ai';
 import LanguageSwitcher from '../components/common/LanguageSwitcher.vue';
 import AppTabBar from '../components/layout/AppTabBar.vue';
 
 const { t } = useI18n();
 const dictionaryStore = useDictionaryStore();
+const practiceStore = useVocabularyPracticeStore();
+const languageName = useLanguageName();
 const translationService = TranslationService.getInstance();
 
 const copyFeedbackId = ref<number | null>(null);
 
+/** Badge colour by how many times the word was added: 1-5, 6-10, more than 10. */
+const repeatBadgeClass = (count: number): string => {
+  if (count > 10) return 'bg-red-100 text-red-700';
+  if (count > 5) return 'bg-lime-200 text-yellow-800';
+  return 'bg-green-100 text-green-800';
+};
+
 const entries = computed(() =>
   dictionaryStore.filteredVocabulary.map((word) => ({
     word,
+    language: languageName(dictionaryStore.wordLanguages.get(word.id ?? -1) ?? ''),
     phonetic: getVocabularyPhonetic(word),
     translations: getVocabularyTranslations(word),
     bookTitles: getVocabularyBooks(word).flatMap((book) => (book.title ? [book.title] : [])),
@@ -28,6 +40,12 @@ const entries = computed(() =>
 
 onMounted(async () => {
   await dictionaryStore.loadAll();
+  try {
+    await practiceStore.loadReviews();
+  } catch (err) {
+    // Only the due badge depends on it; the word list stays usable.
+    console.error('[dictionary] Failed to load reviews:', err);
+  }
 });
 
 const handleDeleteVocabulary = async (id?: number) => {
@@ -67,7 +85,44 @@ const handleCopy = async (word: VocabularyWordRecord) => {
             {{ t('ai.savedVocabulary').toLowerCase() }}
           </p>
         </div>
-        <LanguageSwitcher />
+        <div class="flex items-center gap-2">
+          <NuxtLink
+            v-if="dictionaryStore.vocabularyWords.length > 0"
+            to="/dictionary-practice"
+            data-testid="practice-link"
+            class="relative flex items-center gap-1.5 rounded-xl bg-[#3E5725] px-3 py-1.5 text-xs font-bold text-white active:scale-95"
+            :aria-label="
+              practiceStore.badgeCount > 0
+                ? `${t('practice.open')}: ${t('practice.dueBadge', { count: practiceStore.badgeCount })}`
+                : t('practice.open')
+            "
+          >
+            <svg
+              class="h-4 w-4"
+              fill="none"
+              viewBox="0 0 24 24"
+              stroke="currentColor"
+              aria-hidden="true"
+            >
+              <path
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                stroke-width="2"
+                d="M13 10V3L4 14h7v7l9-11h-7z"
+              />
+            </svg>
+            {{ t('practice.open') }}
+            <span
+              v-if="practiceStore.badgeCount > 0"
+              data-testid="practice-due-badge"
+              class="absolute -right-1.5 -top-1.5 min-w-[1.25rem] rounded-full bg-rose-500 px-1 text-center text-[10px] font-bold leading-5 text-white"
+              aria-hidden="true"
+            >
+              {{ practiceStore.badgeCount > 99 ? '99+' : practiceStore.badgeCount }}
+            </span>
+          </NuxtLink>
+          <LanguageSwitcher />
+        </div>
       </div>
 
       <!-- Search & Book Filter Bar -->
@@ -122,7 +177,7 @@ const handleCopy = async (word: VocabularyWordRecord) => {
           class="space-y-3"
         >
           <div
-            v-for="{ word, phonetic, translations, bookTitles } in entries"
+            v-for="{ word, language, phonetic, translations, bookTitles } in entries"
             :key="word.id"
             data-testid="vocabulary-card"
             class="app-card space-y-2.5 rounded-2xl border border-zinc-200/70 bg-white p-4"
@@ -132,6 +187,12 @@ const handleCopy = async (word: VocabularyWordRecord) => {
               <div class="min-w-0 flex-1">
                 <div class="flex flex-wrap items-baseline gap-2">
                   <h3 class="text-base font-extrabold text-zinc-900">{{ word.word }}</h3>
+                  <span
+                    v-if="language"
+                    data-testid="vocabulary-language"
+                    class="text-xs font-medium text-zinc-500"
+                    >[{{ language }}]</span
+                  >
                   <span
                     v-if="phonetic"
                     data-testid="vocabulary-phonetic"
@@ -146,7 +207,8 @@ const handleCopy = async (word: VocabularyWordRecord) => {
                   </span>
                   <span
                     data-testid="vocabulary-repeat-count"
-                    class="rounded-full bg-[#C8E695]/40 px-2 py-0.5 text-[10px] font-bold text-[#3E5725]"
+                    class="rounded-full px-2 py-0.5 text-[10px] font-bold"
+                    :class="repeatBadgeClass(word.repeat_count || 1)"
                     :title="t('dictionary.repeatCount', { count: word.repeat_count || 1 })"
                     :aria-label="t('dictionary.repeatCount', { count: word.repeat_count || 1 })"
                   >

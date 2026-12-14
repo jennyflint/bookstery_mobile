@@ -198,11 +198,27 @@ CREATE TABLE IF NOT EXISTS vocabulary_words (
   created_at INTEGER NOT NULL,
   repeat_count INTEGER NOT NULL DEFAULT 1,
   books_json TEXT DEFAULT NULL,
-  variants_json TEXT DEFAULT NULL
+  variants_json TEXT DEFAULT NULL,
+  source_lang TEXT DEFAULT NULL,
+  target_lang TEXT DEFAULT NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_vocab_created ON vocabulary_words(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_vocab_book ON vocabulary_words(book_id);
+`;
+
+/** Leitner spaced-repetition state; a word without a row is new and due at once. */
+export const SCHEMA_VOCABULARY_REVIEWS = `
+CREATE TABLE IF NOT EXISTS vocabulary_reviews (
+  word_id INTEGER PRIMARY KEY REFERENCES vocabulary_words(id) ON DELETE CASCADE,
+  box INTEGER NOT NULL DEFAULT 0,
+  due_at INTEGER NOT NULL,
+  last_reviewed_at INTEGER DEFAULT NULL,
+  correct_count INTEGER NOT NULL DEFAULT 0,
+  wrong_count INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS idx_vocab_reviews_due ON vocabulary_reviews(due_at);
 `;
 
 /** Columns that let one row stand for every time the same word was added. */
@@ -210,6 +226,12 @@ export const MIGRATION_ADD_VOCABULARY_MERGE_COLUMNS = [
   'ALTER TABLE vocabulary_words ADD COLUMN repeat_count INTEGER NOT NULL DEFAULT 1;',
   'ALTER TABLE vocabulary_words ADD COLUMN books_json TEXT DEFAULT NULL;',
   'ALTER TABLE vocabulary_words ADD COLUMN variants_json TEXT DEFAULT NULL;',
+];
+
+/** Languages of a word and its translation; null for words saved before they were stored. */
+export const MIGRATION_ADD_VOCABULARY_LANGUAGE_COLUMNS = [
+  'ALTER TABLE vocabulary_words ADD COLUMN source_lang TEXT DEFAULT NULL;',
+  'ALTER TABLE vocabulary_words ADD COLUMN target_lang TEXT DEFAULT NULL;',
 ];
 
 /** Minimal SQLite connection surface used by the table-rebuild migrations. */

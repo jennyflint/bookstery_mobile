@@ -15,6 +15,7 @@ export * from './settings';
 export * from './volume';
 export * from './mobi';
 export * from './djvu';
+export * from './vocabularyPractice';
 
 export type BookFormat = 'pdf' | 'epub' | 'fb2' | 'mobi' | 'djvu';
 

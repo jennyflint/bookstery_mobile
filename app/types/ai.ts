@@ -82,6 +82,9 @@ export interface DictionaryEntry {
   synonyms?: string[];
   exampleSentence?: string;
   contextSentence?: string;
+  /** Language codes of the word and of its translation. */
+  sourceLang?: string;
+  targetLang?: string;
   createdAt: number;
 }
 
@@ -104,6 +107,8 @@ export type VocabularySense = Pick<
   | 'example_sentence'
   | 'context_sentence'
   | 'created_at'
+  | 'source_lang'
+  | 'target_lang'
 >;
 
 /** A distinct translation of a word with its definitions and example contexts. */
@@ -134,4 +139,8 @@ export interface VocabularyWordRecord {
   books_json?: string | null;
   /** JSON array of `VocabularySense`: saved meanings other than the primary one. */
   variants_json?: string | null;
+  /** Language code of `word`; missing for words saved before languages were stored. */
+  source_lang?: string | null;
+  /** Language code of `translation`. */
+  target_lang?: string | null;
 }

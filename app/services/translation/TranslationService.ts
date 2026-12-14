@@ -256,8 +256,8 @@ export class TranslationService {
     bookId: string | null,
     sourceText: string,
     translatedText: string,
-    _sourceLang: string | null = null,
-    _targetLang: string = 'uk',
+    sourceLang: string | null = null,
+    targetLang: string = 'uk',
     bookTitle: string | null = null,
   ): Promise<number> {
     let resolvedTitle = bookTitle;
@@ -279,6 +279,8 @@ export class TranslationService {
       example_sentence: null,
       context_sentence: null,
       created_at: Date.now(),
+      source_lang: sourceLang === 'auto' ? null : sourceLang,
+      target_lang: targetLang,
     });
   }
 

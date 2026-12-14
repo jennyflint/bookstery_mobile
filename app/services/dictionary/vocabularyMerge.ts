@@ -61,6 +61,8 @@ function toSense(record: VocabularyWordRecord): VocabularySense {
     example_sentence: record.example_sentence,
     context_sentence: record.context_sentence,
     created_at: record.created_at,
+    source_lang: record.source_lang ?? null,
+    target_lang: record.target_lang ?? null,
   };
 }
 
@@ -82,6 +84,8 @@ const DETAIL_FIELDS = [
   'synonyms_json',
   'example_sentence',
   'context_sentence',
+  'source_lang',
+  'target_lang',
 ] as const;
 
 /** The definition, unless it merely repeats the translation. */

@@ -3,6 +3,7 @@ import { Network } from '@capacitor/network';
 import { LlmProviderFactory } from './LlmProviderFactory';
 import { AiSettingsRepository } from '../database/AiSettingsRepository';
 import { getTranslationLanguageName } from '../translation/languages';
+import { isLanguageCode } from '../dictionary/vocabularyLanguage';
 import type {
   AiChatMessage,
   DictionaryEntry,
@@ -203,6 +204,7 @@ Translate and explain in ${langName}.
 You MUST respond strictly with a valid JSON object without markdown formatting or code blocks:
 {
   "word": "canonical word or phrase",
+  "sourceLang": "ISO 639-1 code of the language the word is written in, e.g. en",
   "lemma": "base dictionary form (infinitive/singular)",
   "partOfSpeech": "noun, verb, adjective, adverb, idiom, etc.",
   "phonetic": "IPA pronunciation or transcription if known, e.g. /dɪfɪˈnɪʃn/",
@@ -244,6 +246,7 @@ Target Word/Phrase to Analyze:
           contextualDefinition: cleaned,
           contextSentence: options.contextSentence,
           bookTitle: options.bookTitle,
+          targetLang,
           createdAt: Date.now(),
         };
       }
@@ -260,6 +263,8 @@ Target Word/Phrase to Analyze:
         exampleSentence: parsed.exampleSentence || '',
         contextSentence: options.contextSentence,
         bookTitle: options.bookTitle,
+        sourceLang: isLanguageCode(parsed.sourceLang) ? parsed.sourceLang : undefined,
+        targetLang,
         createdAt: Date.now(),
       };
     } catch (err: unknown) {

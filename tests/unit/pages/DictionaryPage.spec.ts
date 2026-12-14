@@ -183,6 +183,48 @@ describe('DictionaryPage', () => {
     ]);
   });
 
+  it('colours the counter by the number of repeats', async () => {
+    const store = useDictionaryStore();
+    vi.spyOn(store, 'loadAll').mockImplementation(async () => {});
+    const counts = [1, 5, 6, 10, 11];
+    store.vocabularyWords = counts.map((count, index) => ({
+      id: index + 1,
+      book_id: null,
+      book_title: null,
+      word: `word-${count}`,
+      lemma: null,
+      part_of_speech: null,
+      phonetic: null,
+      translation: 'переклад',
+      contextual_definition: 'переклад',
+      general_definition: null,
+      synonyms_json: null,
+      example_sentence: null,
+      context_sentence: null,
+      created_at: Date.now() - index,
+      repeat_count: count,
+    }));
+
+    const wrapper = mount(DictionaryPage, {
+      global: {
+        stubs: { NuxtLink: true, LanguageSwitcher: true },
+        mocks: { t: (key: string) => key },
+      },
+    });
+    await flushPromises();
+
+    const colours = wrapper
+      .findAll('[data-testid="vocabulary-repeat-count"]')
+      .map((badge) => badge.classes().find((name) => name.startsWith('bg-')));
+    expect(colours).toEqual([
+      'bg-green-100',
+      'bg-green-100',
+      'bg-lime-200',
+      'bg-lime-200',
+      'bg-red-100',
+    ]);
+  });
+
   it('handles word deletion', async () => {
     const store = useDictionaryStore();
     vi.spyOn(store, 'loadAll').mockImplementation(async () => {});
@@ -226,5 +268,41 @@ describe('DictionaryPage', () => {
 
     await deleteBtn.trigger('click');
     expect(deleteSpy).toHaveBeenCalledWith(42);
+  });
+
+  it('shows the language between the word and its transcription', async () => {
+    const store = useDictionaryStore();
+    vi.spyOn(store, 'loadAll').mockImplementation(async () => {});
+    store.vocabularyWords = [
+      {
+        id: 1,
+        book_id: null,
+        book_title: null,
+        word: 'Haus',
+        lemma: null,
+        part_of_speech: null,
+        phonetic: '/haʊs/',
+        translation: 'дім',
+        contextual_definition: 'дім',
+        general_definition: null,
+        synonyms_json: null,
+        example_sentence: null,
+        context_sentence: null,
+        created_at: 1,
+        source_lang: 'de',
+        target_lang: 'uk',
+      },
+    ];
+    const wrapper = mount(DictionaryPage, {
+      global: { stubs: { NuxtLink: true, LanguageSwitcher: true, AppTabBar: true } },
+    });
+    await flushPromises();
+
+    const name = new Intl.DisplayNames([useI18n().locale.value], { type: 'language' }).of('de')!;
+    const label = `[${name.charAt(0).toUpperCase()}${name.slice(1)}]`;
+    expect(wrapper.find('[data-testid="vocabulary-language"]').text()).toBe(label);
+    const text = wrapper.find('[data-testid="vocabulary-card"]').text();
+    expect(text.indexOf('Haus')).toBeLessThan(text.indexOf(label));
+    expect(text.indexOf(label)).toBeLessThan(text.indexOf('/haʊs/'));
   });
 });

@@ -89,4 +89,13 @@ describe('useDictionaryStore', () => {
     await store.deleteVocabularyWord(id);
     expect(store.vocabularyWords).toHaveLength(0);
   });
+
+  it('stores the languages of a saved word and ignores an undetected one', async () => {
+    const store = useDictionaryStore();
+    await store.saveTranslatedWord('Haus', 'дім', null, null, null, 'de', 'uk');
+    await store.saveTranslatedWord('river', 'річка', null, null, null, 'auto', 'uk');
+    const languages = store.vocabularyWords.map((w) => [w.word, w.source_lang, w.target_lang]);
+    expect(languages).toContainEqual(['Haus', 'de', 'uk']);
+    expect(languages).toContainEqual(['river', null, 'uk']);
+  });
 });

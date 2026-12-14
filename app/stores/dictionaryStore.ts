@@ -5,6 +5,7 @@ import {
   getVocabularyBooks,
   matchesVocabularySearch,
 } from '../services/dictionary/vocabularyMerge';
+import { resolveVocabularyLanguages } from '../services/dictionary/vocabularyLanguage';
 import type { DictionaryItem, TranslationResult, VocabularyWordRecord } from '../types';
 
 export const useDictionaryStore = defineStore('dictionary', {
@@ -29,6 +30,18 @@ export const useDictionaryStore = defineStore('dictionary', {
         }
       }
       return Array.from(map.entries()).map(([id, title]) => ({ id, title }));
+    },
+
+    /** Language code of every word by its id; for older words it is a guess. */
+    wordLanguages(state): Map<number, string> {
+      const languages = new Map<number, string>();
+      for (const { record, sourceLang } of resolveVocabularyLanguages(state.vocabularyWords)) {
+        // The newest meaning comes first and decides.
+        if (record.id !== undefined && sourceLang && !languages.has(record.id)) {
+          languages.set(record.id, sourceLang);
+        }
+      }
+      return languages;
     },
 
     filteredVocabulary(state): VocabularyWordRecord[] {
@@ -87,6 +100,8 @@ export const useDictionaryStore = defineStore('dictionary', {
       bookId: string | null = null,
       bookTitle: string | null = null,
       phonetic: string | null = null,
+      sourceLang: string | null = null,
+      targetLang: string | null = null,
     ): Promise<number> {
       const sqlite = SqliteService.getInstance();
       await sqlite.init();
@@ -111,6 +126,9 @@ export const useDictionaryStore = defineStore('dictionary', {
         example_sentence: null,
         context_sentence: null,
         created_at: Date.now(),
+        // `auto` means that the translator did not report the language.
+        source_lang: sourceLang === 'auto' ? null : sourceLang,
+        target_lang: targetLang,
       };
 
       const id = await sqlite.saveVocabularyWord(wordRecord);
@@ -138,6 +156,8 @@ export const useDictionaryStore = defineStore('dictionary', {
             bookId,
             bookTitle,
             result.phonetic,
+            result.sourceLang,
+            result.targetLang,
           );
         }
         return result;
