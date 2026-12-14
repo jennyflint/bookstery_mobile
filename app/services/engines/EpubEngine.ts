@@ -1,6 +1,7 @@
 import ePub from 'epubjs';
 import type { Book, Rendition, Location, Contents } from 'epubjs';
 import { BaseEngine } from './BaseEngine';
+import { buildChapterRecap, extractBlockText } from './bookText';
 import {
   SELECTION_SETTLE_MS,
   extractContextSentence,
@@ -9,6 +10,7 @@ import {
   shouldIgnoreReaderTap,
 } from '../selection/SelectionGuard';
 import type {
+  BookTextExcerpt,
   EnginePageTapDetail,
   EngineSelectionDetail,
   HighlightRecord,
@@ -752,6 +754,78 @@ export class EpubEngine extends BaseEngine {
     } catch (err) {
       console.warn('[EpubEngine] Failed to extract page text:', err);
       return '';
+    }
+  }
+
+  getVisibleText(): string {
+    try {
+      return this.readToVisibleEnd('page');
+    } catch (err) {
+      console.warn('[EpubEngine] Failed to extract visible text:', err);
+      return '';
+    }
+  }
+
+  async getRecapText(): Promise<BookTextExcerpt | null> {
+    const index = this.rendition?.location?.start?.index;
+    if (typeof index !== 'number') return null;
+    return buildChapterRecap(this.sectionsBefore(index), () => {
+      let text = '';
+      try {
+        text = this.readToVisibleEnd('section');
+      } catch (err) {
+        console.warn('[EpubEngine] Failed to extract chapter text:', err);
+      }
+      return { title: this.currentChapterTitle, text };
+    });
+  }
+
+  /** Text from the top of the screen, or from the start of its section, to the end of the screen. */
+  private readToVisibleEnd(from: 'page' | 'section'): string {
+    const location = this.rendition?.location;
+    if (!this.rendition || !location?.start?.cfi) return '';
+
+    // getRange() returns nothing for a section that is not rendered, whatever its type says.
+    const start: Range | undefined = this.rendition.getRange(location.start.cfi);
+    const body = start?.startContainer.ownerDocument?.body;
+    if (!start || !body) return '';
+    const end: Range | undefined = location.end?.cfi
+      ? this.rendition.getRange(location.end.cfi)
+      : undefined;
+    const endBody = end?.endContainer.ownerDocument?.body;
+
+    const range = body.ownerDocument.createRange();
+    range.selectNodeContents(body);
+    if (from === 'page') range.setStart(start.startContainer, start.startOffset);
+    if (end && endBody === body) range.setEnd(end.endContainer, end.endOffset);
+    const texts = [extractBlockText(range.cloneContents())];
+
+    // In scroll mode the next section may already be on the screen.
+    if (end && endBody && endBody !== body) {
+      const next = endBody.ownerDocument.createRange();
+      next.selectNodeContents(endBody);
+      next.setEnd(end.endContainer, end.endOffset);
+      texts.push(extractBlockText(next.cloneContents()));
+    }
+    return texts.filter(Boolean).join('\n');
+  }
+
+  /** Spine sections before the given one, the nearest first, read without rendering them. */
+  private async *sectionsBefore(index: number): AsyncGenerator<BookTextExcerpt> {
+    for (let i = index - 1; i >= 0; i--) {
+      const section = this.book?.spine.get(i);
+      if (!this.book || !section?.url || section.linear === false) continue;
+      try {
+        const loaded = (await this.book.load(section.url)) as Partial<Document>;
+        const body = loaded.querySelector?.('body');
+        if (!body) continue;
+        yield {
+          title: this.book?.navigation?.get(section.href)?.label?.trim() || null,
+          text: extractBlockText(body),
+        };
+      } catch (err) {
+        console.warn('[EpubEngine] Failed to read a previous section:', err);
+      }
     }
   }
 

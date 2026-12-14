@@ -1,62 +1,67 @@
 import { useAiStore } from '../stores/aiStore';
 import { useReaderStore } from '../stores/readerStore';
 import { useHighlightStore } from '../stores/highlightStore';
-import type { AiPromptType, AiRequestContext, HighlightColor } from '../types';
+import { buildSelectionContext } from '../services/ai/selectionContext';
+import type { AiPromptType, AiRequestContext, BookTextExcerpt, HighlightColor } from '../types';
 
 export function useAiReader() {
   const aiStore = useAiStore();
   const readerStore = useReaderStore();
   const highlightStore = useHighlightStore();
-  const { locale } = useI18n();
+  const { locale, t } = useI18n();
 
-  const getSurroundingBookContext = (selectedText: string, radius: number = 300): string => {
-    if (typeof window === 'undefined') {
-      return selectedText;
-    }
-
+  /** Text the user sees now; empty for pages without text. */
+  const getVisibleBookText = async (): Promise<string> => {
+    const source = readerStore.textSource;
     try {
-      const container = document.querySelector('.reader-content, .reader-viewport, #reader-container');
-      if (container && container.textContent) {
-        const fullContent = container.textContent;
-        const index = fullContent.indexOf(selectedText);
-        if (index !== -1) {
-          const start = Math.max(0, index - radius);
-          const end = Math.min(fullContent.length, index + selectedText.length + radius);
-          return fullContent.substring(start, end).replace(/\s+/g, ' ').trim();
-        }
-      }
-    } catch {}
-
-    return selectedText;
+      const text = source?.getVisibleText
+        ? await source.getVisibleText()
+        : await source?.getCurrentPageText?.();
+      return text ?? '';
+    } catch (err) {
+      console.warn('[useAiReader] Failed to read the visible book text:', err);
+      return '';
+    }
   };
 
-  const triggerAiAction = async (promptType: AiPromptType, selectedText: string) => {
-    const surrounding = getSurroundingBookContext(selectedText, 300);
+  const triggerAiAction = async (
+    promptType: AiPromptType,
+    selectedText: string,
+    sentence?: string,
+  ): Promise<void> => {
     const context: AiRequestContext = {
       bookId: readerStore.currentBook?.id,
       bookTitle: readerStore.currentBook?.title,
       promptType,
       selectedText,
-      surroundingContext: surrounding,
+      surroundingContext: buildSelectionContext(
+        await getVisibleBookText(),
+        selectedText,
+        sentence,
+      ),
       locale: locale.value,
     };
 
     await aiStore.openAssistant(context);
   };
 
-  const triggerExplain = async (selectedText: string) => {
-    await triggerAiAction('explain', selectedText);
+  /** `sentence` is the sentence of the selection, taken before the selection is dismissed. */
+  const triggerExplain = async (selectedText: string, sentence?: string): Promise<void> => {
+    await triggerAiAction('explain', selectedText, sentence);
   };
 
-  const triggerCharacter = async (selectedText: string) => {
-    await triggerAiAction('character', selectedText);
+  const triggerCharacter = async (selectedText: string, sentence?: string): Promise<void> => {
+    await triggerAiAction('character', selectedText, sentence);
   };
 
-  const triggerDictionary = async (selectedText: string) => {
-    const surrounding = getSurroundingBookContext(selectedText, 300);
+  const triggerDictionary = async (selectedText: string, sentence?: string): Promise<void> => {
+    // The sentence is also saved to the vocabulary, so it is preferred to a wider excerpt.
+    const hasSentence = !!sentence && sentence.trim() !== selectedText.trim();
     await aiStore.lookupWordInDictionary({
       word: selectedText,
-      contextSentence: surrounding,
+      contextSentence: hasSentence
+        ? sentence
+        : buildSelectionContext(await getVisibleBookText(), selectedText),
       bookId: readerStore.currentBook?.id,
       bookTitle: readerStore.currentBook?.title,
     });
@@ -67,27 +72,35 @@ export function useAiReader() {
     await aiStore.openChat(readerStore.currentBook.id, selectedText);
   };
 
-  const triggerChapterTldr = async (chapterTitle?: string, rawChapterText?: string) => {
-    let content = rawChapterText || '';
-
-    if (!content && typeof document !== 'undefined') {
-      const container = document.querySelector('.reader-content, .reader-viewport, #reader-container');
-      if (container && container.textContent) {
-        content = container.textContent.substring(0, 4000).replace(/\s+/g, ' ').trim();
-      }
+  const triggerChapterTldr = async (): Promise<void> => {
+    await aiStore.init();
+    if (!aiStore.isConfigured) {
+      aiStore.openOnboardingModal();
+      return;
     }
 
-    const context: AiRequestContext = {
+    let recap: BookTextExcerpt | null = null;
+    try {
+      recap = (await readerStore.textSource?.getRecapText?.()) ?? null;
+    } catch (err) {
+      console.warn('[useAiReader] Failed to read the previous chapter:', err);
+    }
+
+    // Without book text the model would invent the plot.
+    if (!recap?.text.trim()) {
+      aiStore.showAssistantError('tldr', t('ai.noBookText'));
+      return;
+    }
+
+    await aiStore.openAssistant({
       bookId: readerStore.currentBook?.id,
       bookTitle: readerStore.currentBook?.title,
       promptType: 'tldr',
-      chapterTitle: chapterTitle || readerStore.locator,
-      previousChapterText: content,
-      surroundingContext: content,
+      chapterTitle: recap.title ?? undefined,
+      previousChapterText: recap.text,
+      surroundingContext: recap.text,
       locale: locale.value,
-    };
-
-    await aiStore.openAssistant(context);
+    });
   };
 
   const saveAiResponseAsNote = async (color: HighlightColor = 'purple'): Promise<boolean> => {
@@ -129,6 +142,6 @@ export function useAiReader() {
     triggerAskInChat,
     triggerChapterTldr,
     saveAiResponseAsNote,
-    getSurroundingBookContext,
+    getVisibleBookText,
   };
 }

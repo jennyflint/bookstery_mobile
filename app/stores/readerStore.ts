@@ -7,6 +7,7 @@ import type {
   ReaderLocation,
   ReaderPaginationMode,
   ReaderSettings,
+  ReaderTextSource,
   ReaderTheme,
   ReflowBlock,
   ReflowFontFamily,
@@ -139,6 +140,8 @@ export const useReaderStore = defineStore('reader', {
       totalPages: 1,
       currentChapterTitle: null as string | null,
       pageNavigator: null as ((page: number) => Promise<void> | void) | null,
+      /** The open engine as a source of book text; null when no book is open. */
+      textSource: null as ReaderTextSource | null,
       settings: getStoredSettings(),
       isImmersiveMode: true,
       isRendering: false,
@@ -297,6 +300,9 @@ export const useReaderStore = defineStore('reader', {
     },
     registerPageNavigator(navigator: ((page: number) => Promise<void> | void) | null): void {
       this.pageNavigator = navigator;
+    },
+    registerTextSource(source: ReaderTextSource | null): void {
+      this.textSource = source;
     },
     async goToPage(targetPage: number): Promise<void> {
       this.clearTextSelection();

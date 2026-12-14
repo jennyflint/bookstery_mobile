@@ -397,6 +397,7 @@
     "whoIsCharacter": "Персонаж",
     "contextualDictionary": "Контекст слова",
     "chapterTldr": "TL;DR Розділу",
+    "noBookText": "Немає тексту для підсумку. Можливо, ці сторінки відскановані як зображення або ви на самому початку книги.",
     "inactivityCatchupTitle": "З поверненням!",
     "inactivityCatchupMessage": "Бажаєте 60-секундний підсумок подій попереднього розділу?",
     "viewCatchup": "Пригадати сюжет",

@@ -82,6 +82,44 @@ describe('EpubEngine Pagination & Location Management', () => {
     engine = new EpubEngine();
   });
 
+  describe('text for the AI features', () => {
+    const chapter = (text: string): Document =>
+      new DOMParser().parseFromString(`<html><body><p>${text}</p></body></html>`, 'text/html');
+
+    it('loads the previous spine section', async () => {
+      const text = 'Earlier events. '.repeat(100).trim();
+      mockBook.spine = {
+        get: (index: number) => ({ url: `/ch${index}.xhtml`, href: `ch${index}.xhtml`, linear: true }),
+      };
+      mockBook.load = vi.fn().mockResolvedValue(chapter(text));
+      mockRendition.location = { start: { index: 2, cfi: 'epubcfi(/6/6!/4/2)' } };
+      await engine.init(container, 'fake-epub-data');
+
+      expect(await engine.getRecapText()).toEqual({ title: 'Chapter 1: The Beginning', text });
+      expect(mockBook.load).toHaveBeenCalledTimes(1);
+      expect(mockBook.load).toHaveBeenCalledWith('/ch1.xhtml');
+    });
+
+    it('reads only the part of the section that is on the screen', async () => {
+      // happy-dom collapses ranges of other documents, so the page body stands for the iframe.
+      const doc = document;
+      doc.body.innerHTML = '<p>Before</p><p>Visible one</p><p>Visible two</p><p>Spoiler</p>';
+      const [, first, , last] = Array.from(doc.body.children);
+      const at = (node: Element): Range => {
+        const range = doc.createRange();
+        range.setStart(node.firstChild!, 0);
+        range.collapse(true);
+        return range;
+      };
+      mockRendition.getRange = vi.fn((cfi: string) => at(cfi === 'start' ? first! : last!));
+      mockRendition.location = { start: { index: 0, cfi: 'start' }, end: { index: 0, cfi: 'end' } };
+      await engine.init(container, 'fake-epub-data');
+
+      expect(engine.getVisibleText()).toBe('Visible one\nVisible two');
+      expect((await engine.getRecapText())?.text).toBe('Before\nVisible one\nVisible two');
+    });
+  });
+
   it('should initialize and emit accurate pagination data via getCurrentLocation', async () => {
     await engine.init(container, 'fake-epub-data');
 

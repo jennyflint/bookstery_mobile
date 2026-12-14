@@ -1,10 +1,12 @@
 import * as pdfjsLib from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.js?url';
 import { BaseEngine } from './BaseEngine';
+import { buildPagesRecap } from './bookText';
 import { PinchZoomController } from './PinchZoomController';
 import { useReaderStore } from '../../stores/readerStore';
 import { extractReflowBlocks } from '../../utils/pdfReflowParser';
 import type {
+  BookTextExcerpt,
   HighlightRecord,
   ReaderLocation,
   ReaderPaginationMode,
@@ -1744,11 +1746,7 @@ export class PdfEngine extends BaseEngine {
 
     try {
       if (this.pdfDocument) {
-        const pageProxy = await this.pdfDocument.getPage(pageNum);
-        const textContent = await pageProxy.getTextContent();
-        const text = textContent.items
-          .map((item: any) => item.str || '')
-          .join(' ');
+        const text = await this.readPageText(pageNum);
         if (text.trim()) {
           return text;
         }
@@ -1764,6 +1762,24 @@ export class PdfEngine extends BaseEngine {
     }
 
     return '';
+  }
+
+  async getRecapText(): Promise<BookTextExcerpt | null> {
+    return buildPagesRecap(this.currentPageNumber, async (page) => {
+      try {
+        return await this.readPageText(page);
+      } catch (err) {
+        console.warn('[PdfEngine] Failed to read the text of a page:', err);
+        return '';
+      }
+    });
+  }
+
+  private async readPageText(pageNum: number): Promise<string> {
+    if (!this.pdfDocument) return '';
+    const pageProxy = await this.pdfDocument.getPage(pageNum);
+    const textContent = await pageProxy.getTextContent();
+    return textContent.items.map((item) => ('str' in item ? item.str : '')).join(' ');
   }
 
   private getActiveTextLayer(): HTMLElement | null {

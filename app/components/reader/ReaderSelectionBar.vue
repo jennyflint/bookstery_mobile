@@ -50,6 +50,14 @@ const getSelectionText = (): string => {
   return highlightStore.activeSelection?.text || '';
 };
 
+/** Sentence of the same text that getSelectionText() returns. */
+const getSelectionSentence = (): string | undefined => {
+  if (highlightStore.selectedHighlight) {
+    return highlightStore.selectedHighlight.contextSentence;
+  }
+  return readerStore.selection?.text ? readerStore.selection.contextSentence : undefined;
+};
+
 const handleApplyHighlight = async (color: HighlightColor) => {
   if (highlightStore.selectedHighlight) {
     await highlightStore.updateHighlightColor(highlightStore.selectedHighlight.id, color);
@@ -194,8 +202,9 @@ const handleAiExplain = async () => {
       aiStore.openOnboardingModal();
       return;
     }
+    const sentence = getSelectionSentence();
     handleDismiss();
-    await triggerExplain(text);
+    await triggerExplain(text, sentence);
   }
 };
 
@@ -206,8 +215,9 @@ const handleAiCharacter = async () => {
       aiStore.openOnboardingModal();
       return;
     }
+    const sentence = getSelectionSentence();
     handleDismiss();
-    await triggerCharacter(text);
+    await triggerCharacter(text, sentence);
   }
 };
 
@@ -218,8 +228,9 @@ const handleAiDictionary = async () => {
       aiStore.openOnboardingModal();
       return;
     }
+    const sentence = getSelectionSentence();
     handleDismiss();
-    await triggerDictionary(text);
+    await triggerDictionary(text, sentence);
   }
 };
 

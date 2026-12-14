@@ -78,6 +78,7 @@ export function useReader() {
       readerStore.registerPageNavigator(async (page: number) => {
         await goToLocator(String(page));
       });
+      readerStore.registerTextSource(engine);
 
       // Attach location listener after initial position restoration so start position doesn't overwrite saved locator
       engine.onLocationChange = (location) => {
@@ -106,6 +107,7 @@ export function useReader() {
         activeEngine.value = null;
       }
       readerStore.registerPageNavigator(null);
+      readerStore.registerTextSource(null);
       throw err;
     } finally {
       readerStore.setRendering(false);
@@ -238,6 +240,7 @@ export function useReader() {
     readerStore.clearTextSelection();
     clearSelection();
     readerStore.registerPageNavigator(null);
+    readerStore.registerTextSource(null);
     if (activeEngine.value) {
       activeEngine.value.destroy();
       activeEngine.value = null;

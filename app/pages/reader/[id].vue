@@ -56,7 +56,7 @@ const settingsStore = useSettingsStore();
 const highlightStore = useHighlightStore();
 const aiStore = useAiStore();
 const ttsStore = useTtsStore();
-const { triggerChapterTldr } = useAiReader();
+const { triggerChapterTldr, getVisibleBookText } = useAiReader();
 const {
   openBook,
   nextPage,
@@ -621,15 +621,8 @@ const handleNavigatePage = async (page: number): Promise<void> => {
 const activePageText = ref<string>('');
 
 const updateActivePageText = async (): Promise<string> => {
-  try {
-    const raw = await activeEngine.value?.getCurrentPageText?.();
-    const text = typeof raw === 'string' ? raw : '';
-    activePageText.value = text;
-    return text;
-  } catch {
-    activePageText.value = '';
-    return '';
-  }
+  activePageText.value = await getVisibleBookText();
+  return activePageText.value;
 };
 
 watch(

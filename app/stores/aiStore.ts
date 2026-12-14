@@ -504,6 +504,17 @@ export const useAiStore = defineStore('ai', {
       }
     },
 
+    /** Opens the assistant sheet with a message instead of sending a request. */
+    showAssistantError(promptType: AiPromptType, message: string): void {
+      this.currentContext = null;
+      this.currentPromptType = promptType;
+      this.currentSelectionText = '';
+      this.currentOutput = '';
+      this.lastError = message;
+      this.isStreaming = false;
+      this.isSheetOpen = true;
+    },
+
     async regenerate(): Promise<void> {
       if (!this.currentContext || !this.isConfigured) {
         return;

@@ -56,6 +56,45 @@ describe('Fb2Engine', () => {
     expect(paragraph?.querySelector('img')).toBeNull();
   });
 
+  describe('text for the AI features', () => {
+    const filler = 'word '.repeat(300);
+    const nestedXml = `<?xml version="1.0" encoding="utf-8"?>
+<FictionBook><body>
+  <section>
+    <title><p>Part I</p></title>
+    <section><title><p>One</p></title><p>First ${filler}</p></section>
+    <section><title><p>Two</p></title><p>Second ${filler}</p><p>Second end</p></section>
+    <section><title><p>Three</p></title><p>Third chapter spoiler</p></section>
+  </section>
+</body></FictionBook>`;
+
+    it('returns the previous chapter without repeating the whole part', async () => {
+      await engine.init(container, nestedXml);
+      // Paragraphs 0-3 belong to the part, then every chapter is rendered on its own.
+      await engine.goTo('fb2-p-5');
+      const recap = await engine.getRecapText();
+      expect(recap?.title).toBe('One');
+      expect(recap?.text).toContain('First');
+      expect(recap?.text).not.toContain('Second');
+      expect(recap?.text).not.toContain('spoiler');
+    });
+
+    it('never includes text after the reading position', async () => {
+      await engine.init(container, nestedXml);
+      await engine.goTo('fb2-p-1');
+      const recap = await engine.getRecapText();
+      expect(recap?.text).toContain('First');
+      expect(recap?.text).not.toContain('spoiler');
+    });
+
+    it('returns the text near the reading position, not the start of the book', async () => {
+      await engine.init(container, nestedXml);
+      await engine.goTo('fb2-p-6');
+      expect(engine.getVisibleText()).toContain('Second end');
+      expect(engine.getVisibleText()).not.toContain('First');
+    });
+  });
+
   it('should navigate to specific paragraph locator', async () => {
     await engine.init(container, sampleFb2Xml);
 

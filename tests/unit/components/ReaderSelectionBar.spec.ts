@@ -319,6 +319,7 @@ describe('ReaderSelectionBar Component', () => {
       const readerStore = useReaderStore();
       readerStore.setSelection({
         text: 'Complex scientific hypothesis',
+        contextSentence: 'This is a complex scientific hypothesis.',
         x: 10,
         y: 20,
         width: 80,
@@ -333,7 +334,10 @@ describe('ReaderSelectionBar Component', () => {
 
       await explainBtn.trigger('click');
 
-      expect(mockTriggerExplain).toHaveBeenCalledWith('Complex scientific hypothesis');
+      expect(mockTriggerExplain).toHaveBeenCalledWith(
+        'Complex scientific hypothesis',
+        'This is a complex scientific hypothesis.',
+      );
       expect(readerStore.selection).toBeNull();
     });
 

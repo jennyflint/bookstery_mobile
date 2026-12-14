@@ -143,6 +143,22 @@ describe('MobiEngine & MobiParser', () => {
       expect(p2?.innerHTML).toContain('<strong>bold</strong>');
     });
 
+    it('returns the previous chapter and the visible text for the AI features', async () => {
+      const filler = 'word '.repeat(300);
+      const sampleMobi = createSampleMobi({
+        title: 'Chapters',
+        htmlContent: `<html><body><h1>One</h1><p>First ${filler}</p><h1>Two</h1><p>Second ${filler}</p><p>Second end</p><h1>Three</h1><p>Spoiler</p></body></html>`,
+      });
+      await engine.init(container, sampleMobi);
+      await engine.goTo('mobi-p-4');
+
+      const recap = await engine.getRecapText();
+      expect(recap?.title).toBe('One');
+      expect(recap?.text).toContain('First');
+      expect(recap?.text).not.toContain('Second');
+      expect(engine.getVisibleText().startsWith('Second end')).toBe(true);
+    });
+
     it('should navigate to specific paragraph locator and numeric pages', async () => {
       const paragraphs = Array.from(
         { length: 20 },

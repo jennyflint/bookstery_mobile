@@ -1,8 +1,10 @@
 import { BaseEngine } from './BaseEngine';
 import { MobiParser } from './MobiParser';
+import { buildChapterRecap, getVisibleBlocksText, joinBlocks } from './bookText';
 import { createRangeFromOffsets } from '../../utils/highlightRenderer';
 import { sanitizeBookMarkup } from '../../utils/sanitizeHtml';
 import type {
+  BookTextExcerpt,
   HighlightRecord,
   ReaderLocation,
   ReaderPaginationMode,
@@ -673,6 +675,48 @@ export class MobiEngine extends BaseEngine {
   getCurrentPageText(): string {
     if (!this.scrollContainer) return '';
     return this.scrollContainer.textContent || '';
+  }
+
+  getVisibleText(): string {
+    if (!this.scrollContainer) return '';
+    return getVisibleBlocksText(
+      this.scrollContainer,
+      this.paragraphElements,
+      this.currentParagraphIndex,
+    );
+  }
+
+  async getRecapText(): Promise<BookTextExcerpt | null> {
+    if (!this.paragraphElements[this.currentParagraphIndex]) return null;
+    const start = this.chapterStart(this.currentParagraphIndex);
+    return buildChapterRecap(this.chaptersBefore(start), () =>
+      this.chapterExcerpt(start, this.currentParagraphIndex + 1),
+    );
+  }
+
+  private isHeading(index: number): boolean {
+    return /^H[1-6]$/i.test(this.paragraphElements[index]?.tagName ?? '');
+  }
+
+  /** Index of the heading the given block belongs to, or of the first block of the book. */
+  private chapterStart(index: number): number {
+    let start = index;
+    while (start > 0 && !this.isHeading(start)) start--;
+    return start;
+  }
+
+  private chapterExcerpt(start: number, end: number): BookTextExcerpt {
+    const title = this.isHeading(start) ? this.paragraphElements[start]?.textContent?.trim() : null;
+    return { title: title || null, text: joinBlocks(this.paragraphElements.slice(start, end)) };
+  }
+
+  /** Chapters that end before the given block, the nearest first. */
+  private *chaptersBefore(end: number): Generator<BookTextExcerpt> {
+    while (end > 0) {
+      const start = this.chapterStart(end - 1);
+      yield this.chapterExcerpt(start, end);
+      end = start;
+    }
   }
 
   highlightTtsSentence(sentenceText: string, _sentenceIndex: number): void {

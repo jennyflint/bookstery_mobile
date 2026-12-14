@@ -1,8 +1,14 @@
 import JSZip from 'jszip';
 import { BaseEngine } from './BaseEngine';
+import { buildChapterRecap, getVisibleBlocksText, joinBlocks } from './bookText';
 import { createRangeFromOffsets } from '../../utils/highlightRenderer';
 import { escapeHtml } from '../../utils/sanitizeHtml';
-import type { HighlightRecord, ReaderLocation, ZoomableContainerElement } from '../../types';
+import type {
+  BookTextExcerpt,
+  HighlightRecord,
+  ReaderLocation,
+  ZoomableContainerElement,
+} from '../../types';
 
 export class Fb2Engine extends BaseEngine {
   private rawXml: string = '';
@@ -288,6 +294,10 @@ export class Fb2Engine extends BaseEngine {
         sections.forEach((section) => {
           const sectionElem = document.createElement('section');
           sectionElem.className = 'fb2-section my-6 space-y-3';
+          if (section.querySelector('section')) {
+            // Holds the text of its subsections, which are also rendered on their own below.
+            sectionElem.dataset.hasSubsections = 'true';
+          }
 
           const title = section.querySelector('title');
           if (title) {
@@ -636,6 +646,59 @@ export class Fb2Engine extends BaseEngine {
   getCurrentPageText(): string {
     if (!this.scrollContainer) return '';
     return this.scrollContainer.textContent || '';
+  }
+
+  getVisibleText(): string {
+    if (!this.scrollContainer) return '';
+    return getVisibleBlocksText(
+      this.scrollContainer,
+      this.paragraphElements,
+      this.currentParagraphIndex,
+    );
+  }
+
+  async getRecapText(): Promise<BookTextExcerpt | null> {
+    const current = this.paragraphElements[this.currentParagraphIndex];
+    if (!current) return null;
+
+    const section = this.sectionOf(current);
+    const start = this.sectionStart(this.currentParagraphIndex);
+    // Inside a section with subsections the chapter is unknown: use the text read before.
+    const previous = section?.dataset.hasSubsections ? [] : this.sectionsBefore(start);
+    return buildChapterRecap(previous, () =>
+      this.sectionExcerpt(start, this.currentParagraphIndex + 1),
+    );
+  }
+
+  private sectionOf(paragraph: HTMLElement | undefined): HTMLElement | null {
+    return paragraph?.closest<HTMLElement>('.fb2-section') ?? null;
+  }
+
+  /** Index of the first paragraph of the section that holds the given paragraph. */
+  private sectionStart(index: number): number {
+    const section = this.sectionOf(this.paragraphElements[index]);
+    let start = index;
+    while (start > 0 && this.sectionOf(this.paragraphElements[start - 1]) === section) start--;
+    return start;
+  }
+
+  private sectionExcerpt(start: number, end: number): BookTextExcerpt {
+    const heading = this.sectionOf(this.paragraphElements[start])?.querySelector('h2');
+    return {
+      title: heading?.textContent?.replace(/\s+/g, ' ').trim() || null,
+      text: joinBlocks(this.paragraphElements.slice(start, end)),
+    };
+  }
+
+  /** Sections that end before the given paragraph, the nearest first, without repeated text. */
+  private *sectionsBefore(end: number): Generator<BookTextExcerpt> {
+    while (end > 0) {
+      const start = this.sectionStart(end - 1);
+      if (!this.sectionOf(this.paragraphElements[start])?.dataset.hasSubsections) {
+        yield this.sectionExcerpt(start, end);
+      }
+      end = start;
+    }
   }
 
   highlightTtsSentence(sentenceText: string, _sentenceIndex: number): void {

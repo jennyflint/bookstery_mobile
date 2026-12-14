@@ -397,6 +397,7 @@
     "whoIsCharacter": "Character",
     "contextualDictionary": "Context Meaning",
     "chapterTldr": "Chapter TL;DR",
+    "noBookText": "There is no text to summarize. These pages may be scanned images, or you are at the very beginning of the book.",
     "inactivityCatchupTitle": "Welcome back!",
     "inactivityCatchupMessage": "Would you like a 60-second summary of what happened in the last chapter?",
     "viewCatchup": "Catch Up",

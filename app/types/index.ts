@@ -74,6 +74,18 @@ export interface ReaderProgressBarProps {
 
 export type ReaderPaginationMode = 'paginated' | 'scroll' | 'buttons';
 
+/** A piece of book text with the title of its chapter (or its pages). */
+export interface BookTextExcerpt {
+  title: string | null;
+  text: string;
+}
+
+/** Book text that the AI features read from the open engine. */
+export type ReaderTextSource = Pick<
+  ReaderEngineInterface,
+  'getVisibleText' | 'getCurrentPageText' | 'getRecapText'
+>;
+
 export interface ReaderEngineInterface {
   init(
     container: HTMLElement,
@@ -102,7 +114,12 @@ export interface ReaderEngineInterface {
   resetZoom?(): void;
   onLocationChange?: (location: ReaderLocation) => void;
   destroy(): void;
+  /** Text to read aloud: in reflowable formats it is the whole chapter or the whole book. */
   getCurrentPageText?(): Promise<string> | string;
+  /** Text on the screen, for engines whose `getCurrentPageText` returns more than that. */
+  getVisibleText?(): Promise<string> | string;
+  /** What was read before the current chapter or page; null when the book has no text there. */
+  getRecapText?(): Promise<BookTextExcerpt | null>;
   highlightTtsSentence?(sentenceText: string, sentenceIndex: number): void;
   clearTtsHighlight?(): void;
   /** Removes native text selection inside engine-owned documents (e.g. EPUB iframes). */

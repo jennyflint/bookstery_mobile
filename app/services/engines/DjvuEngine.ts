@@ -1,4 +1,5 @@
 import type {
+  BookTextExcerpt,
   EnginePageTapDetail,
   EngineSelectionDetail,
   HighlightRecord,
@@ -8,6 +9,7 @@ import type {
 } from '~/types';
 import type { DjVuDocumentProxy, DjVuPageProxy, DjVuTextZone } from '~/types/djvu';
 import { BaseEngine } from './BaseEngine';
+import { buildPagesRecap } from './bookText';
 import { isDjVuBuffer, parseDjVuDocument } from './DjvuParser';
 
 const MAX_CANVAS_PIXELS = 16_000_000;
@@ -710,6 +712,20 @@ export class DjvuEngine extends BaseEngine {
     const cached = this.pageTextMap.get(this.currentPageNumber);
     if (cached) return cached;
     return '';
+  }
+
+  async getRecapText(): Promise<BookTextExcerpt | null> {
+    return buildPagesRecap(this.currentPageNumber, async (page) => {
+      const cached = this.pageTextMap.get(page);
+      if (cached) return cached;
+      try {
+        const pageProxy = await this.doc?.getPage(page);
+        return pageProxy?.getText() ?? '';
+      } catch (err) {
+        console.warn('[DjvuEngine] Failed to read the text of a page:', err);
+        return '';
+      }
+    });
   }
 
   highlightTtsSentence(sentenceText: string, _sentenceIndex: number): void {
