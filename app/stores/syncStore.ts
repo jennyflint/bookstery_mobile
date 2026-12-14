@@ -7,6 +7,7 @@ import { useLibraryStore } from './libraryStore';
 import type { SyncVisualState } from '../types';
 
 let unsubscribeRemoteProgress: (() => void) | null = null;
+let unsubscribeOnlineChange: (() => void) | null = null;
 
 export const useSyncStore = defineStore('sync', {
   state: () => ({
@@ -26,6 +27,14 @@ export const useSyncStore = defineStore('sync', {
       const queueService = SyncQueueService.getInstance();
       await queueService.init();
       this.isOnline = queueService.getIsOnline();
+
+      unsubscribeOnlineChange?.();
+      unsubscribeOnlineChange = queueService.onOnlineChange((isOnline) => {
+        this.isOnline = isOnline;
+        void this.refreshQueueCount().catch((err: unknown) => {
+          console.warn('[syncStore] Failed to refresh sync state:', err);
+        });
+      });
 
       // Background sync writes remote positions straight into SQLite; mirror them into the
       // in-memory library so cards show the synced progress without a manual reload.
@@ -115,6 +124,7 @@ export const useSyncStore = defineStore('sync', {
           this.successResetTimer = null;
         }, 2000);
       } catch (err: unknown) {
+        console.warn('[syncStore] Sync failed:', err);
         this.syncVisualState = 'error';
         this.errorMessage = err instanceof Error ? err.message : 'Sync failed';
       } finally {

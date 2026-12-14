@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia';
 import { GoogleAuthService } from '../services/auth/GoogleAuthService';
 import { SqliteService } from '../services/database/SqliteService';
+import { GoogleDriveFolderService } from '../services/drive/GoogleDriveFolderService';
 import { useSyncStore } from './syncStore';
 import type { GoogleUser } from '../types';
 
@@ -59,6 +60,8 @@ export const useAuthStore = defineStore('auth', {
       try {
         const authService = GoogleAuthService.getInstance();
         await authService.signOut();
+        // The Drive folder belongs to the account that just signed out.
+        GoogleDriveFolderService.getInstance().clearFolderCache();
         this.user = null;
         this.isAuthenticated = false;
 

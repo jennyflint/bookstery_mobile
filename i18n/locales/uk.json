@@ -241,6 +241,7 @@
     "status": "Стан синхронізації",
     "online": "sync on",
     "offline": "sync off",
+    "error": "sync error",
     "syncing": "Синхронізація...",
     "synced": "Актуально",
     "pending": "Очікує: {count}",

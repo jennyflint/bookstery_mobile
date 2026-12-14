@@ -7,6 +7,10 @@ interface DriveFileItem {
   name: string;
 }
 
+interface DriveErrorResponse {
+  error?: { message?: string };
+}
+
 interface DriveFileListResponse {
   files?: DriveFileItem[];
 }
@@ -40,6 +44,18 @@ export class GoogleDriveFolderService {
     return await this.authService.getAccessToken();
   }
 
+  /** Builds an error that keeps Google's own explanation (e.g. "Drive API has not been used"). */
+  private async buildApiError(action: string, response: Response): Promise<Error> {
+    let details = '';
+    try {
+      const body = (await response.json()) as DriveErrorResponse;
+      details = body.error?.message ? ` - ${body.error.message}` : '';
+    } catch {
+      // The error body is optional and may not be JSON
+    }
+    return new Error(`${action}: ${response.status} ${response.statusText}${details}`);
+  }
+
   async ensureStorageFolder(accessToken?: string): Promise<string> {
     if (this.cachedFolderId) {
       return this.cachedFolderId;
@@ -65,7 +81,7 @@ export class GoogleDriveFolderService {
     });
 
     if (!response.ok) {
-      throw new Error(`Google Drive folder query failed: ${response.status} ${response.statusText}`);
+      throw await this.buildApiError('Google Drive folder query failed', response);
     }
 
     const data = (await response.json()) as DriveFileListResponse;
@@ -90,7 +106,7 @@ export class GoogleDriveFolderService {
     });
 
     if (!createResponse.ok) {
-      throw new Error(`Google Drive folder creation failed: ${createResponse.status} ${createResponse.statusText}`);
+      throw await this.buildApiError('Google Drive folder creation failed', createResponse);
     }
 
     const createdFolder = (await createResponse.json()) as DriveFileItem;

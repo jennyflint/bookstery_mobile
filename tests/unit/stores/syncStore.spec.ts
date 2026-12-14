@@ -79,6 +79,33 @@ describe('syncStore', () => {
     }
   });
 
+  it('keeps the reason when the first sync after login fails, and recovers on retry', async () => {
+    vi.spyOn(GoogleDriveFolderService.getInstance(), 'ensureStorageFolder')
+      .mockRejectedValueOnce(new Error('Google Drive folder query failed: 403'))
+      .mockResolvedValue('folder-test');
+    const authStore = useAuthStore();
+    const syncStore = useSyncStore();
+
+    await authStore.login();
+    expect(authStore.isAuthenticated).toBe(true);
+    expect(syncStore.syncVisualState).toBe('error');
+    expect(syncStore.errorMessage).toContain('403');
+
+    await syncStore.triggerSync();
+    expect(syncStore.syncVisualState).toBe('success');
+    expect(syncStore.errorMessage).toBeNull();
+  });
+
+  it('drops the cached Drive folder on logout', async () => {
+    const clearFolderCache = vi.spyOn(GoogleDriveFolderService.getInstance(), 'clearFolderCache');
+    const authStore = useAuthStore();
+
+    await authStore.login();
+    await authStore.logout();
+
+    expect(clearFolderCache).toHaveBeenCalled();
+  });
+
   it('transitions to offline when offline is detected', async () => {
     const authStore = useAuthStore();
     const syncStore = useSyncStore();

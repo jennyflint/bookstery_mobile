@@ -5,6 +5,7 @@ import SyncStatusBadge from '../../../app/components/common/SyncStatusBadge.vue'
 import { useAuthStore } from '../../../app/stores/authStore';
 import { useSyncStore } from '../../../app/stores/syncStore';
 import { GoogleAuthService } from '../../../app/services/auth/GoogleAuthService';
+import { GoogleDriveFolderService } from '../../../app/services/drive/GoogleDriveFolderService';
 
 describe('SyncStatusBadge Component', () => {
   const originalUseI18n = (globalThis as unknown as { useI18n: unknown }).useI18n;
@@ -14,6 +15,11 @@ describe('SyncStatusBadge Component', () => {
     localStorage.clear();
     vi.clearAllMocks();
     await GoogleAuthService.getInstance().signOut();
+
+    // Drive is not reachable in unit tests: stub the folder service so sync passes succeed.
+    const folderService = GoogleDriveFolderService.getInstance();
+    vi.spyOn(folderService, 'ensureStorageFolder').mockResolvedValue('folder-test');
+    vi.spyOn(folderService, 'fetchManifest').mockResolvedValue(null);
 
     (globalThis as unknown as { useI18n: () => { t: (k: string) => string } }).useI18n = () => ({
       t: (key: string) => {

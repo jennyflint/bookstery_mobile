@@ -105,6 +105,31 @@ describe('SyncButton Component', () => {
     expect(wrapper.text()).toBe('sync on');
   });
 
+  it('shows a failed sync as a retryable error instead of "sync off"', async () => {
+    (globalThis as unknown as { useI18n: () => { t: (k: string) => string } }).useI18n = () => ({
+      t: (key: string) => (key === 'sync.error' ? enLocale.sync.error : key),
+    });
+    const syncNow = vi.fn();
+    mockUseBookSync.mockReturnValue({
+      isOnline: ref(true),
+      isSyncing: ref(false),
+      lastSyncAt: ref(null),
+      syncVisualState: ref('error'),
+      errorMessage: ref('Sync failed: 403'),
+      syncNow,
+    });
+
+    const wrapper = mount(SyncButton);
+    const btn = wrapper.find('[data-testid="sync-trigger-btn"]');
+
+    expect(wrapper.text()).toBe('sync error');
+    expect(btn.attributes('disabled')).toBeUndefined();
+    expect(btn.attributes('title')).toContain('Sync failed: 403');
+
+    await btn.trigger('click');
+    expect(syncNow).toHaveBeenCalledTimes(1);
+  });
+
   it('should have compact pill/badge styling classes', () => {
     (globalThis as unknown as { useI18n: () => { t: (k: string) => string } }).useI18n = () => ({
       t: (key: string) => (key === 'sync.online' ? 'sync on' : 'sync off'),
@@ -143,6 +168,7 @@ describe('SyncButton Component', () => {
         isSyncing: ref(false),
         lastSyncAt: ref(null),
         syncVisualState: ref(state),
+        errorMessage: ref(null),
         syncNow: vi.fn(),
       });
 

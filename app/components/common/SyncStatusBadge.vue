@@ -7,7 +7,7 @@ const { t } = useI18n();
 const { isAuthenticated } = useAuth();
 const { isOnline, isSyncing, pendingQueueCount, syncVisualState, syncNow } = useBookSync();
 
-const badgeStatus = computed<'synced' | 'pending' | 'syncing' | 'offline' | 'unauthenticated'>(() => {
+const badgeStatus = computed<'synced' | 'pending' | 'syncing' | 'offline' | 'unauthenticated' | 'error'>(() => {
   if (!isAuthenticated.value) {
     return 'unauthenticated';
   }
@@ -16,6 +16,9 @@ const badgeStatus = computed<'synced' | 'pending' | 'syncing' | 'offline' | 'una
   }
   if (isSyncing.value || syncVisualState.value === 'syncing') {
     return 'syncing';
+  }
+  if (syncVisualState.value === 'error') {
+    return 'error';
   }
   if (pendingQueueCount.value > 0) {
     return 'pending';
@@ -31,6 +34,8 @@ const labelText = computed(() => {
       return t('sync.offline');
     case 'syncing':
       return t('sync.syncing');
+    case 'error':
+      return t('sync.error');
     case 'pending':
       return t('sync.pending', { count: pendingQueueCount.value });
     case 'synced':
@@ -60,7 +65,7 @@ const handleClick = async () => {
           ? 'bg-zinc-200 text-zinc-600 border border-zinc-300'
           : badgeStatus === 'syncing'
             ? 'bg-blue-50 text-blue-700 border border-blue-200'
-            : badgeStatus === 'pending'
+            : badgeStatus === 'pending' || badgeStatus === 'error'
               ? 'bg-amber-50 text-amber-800 border border-amber-200'
               : 'bg-[#C8E695]/40 text-[#3E5725] border border-[#C8E695]'
     ]"
@@ -75,7 +80,7 @@ const handleClick = async () => {
             ? 'bg-zinc-500'
             : badgeStatus === 'syncing'
               ? 'bg-blue-500 animate-ping'
-              : badgeStatus === 'pending'
+              : badgeStatus === 'pending' || badgeStatus === 'error'
                 ? 'bg-amber-500 animate-pulse'
                 : 'bg-[#3E5725]'
       ]"

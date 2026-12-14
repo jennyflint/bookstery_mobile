@@ -29,7 +29,7 @@ const settingsStore = useSettingsStore();
 const appThemeStore = useAppThemeStore();
 const aiStore = useAiStore();
 const { initAuth } = useAuth();
-const { initSync } = useBookSync();
+const { initSync, syncVisualState, errorMessage: syncErrorMessage } = useBookSync();
 
 onMounted(async () => {
   await initAuth();
@@ -114,6 +114,13 @@ const handleResetAllToDefault = () => {
         <GoogleSignInButton />
         <p class="text-xs leading-relaxed text-zinc-500">
           {{ t('auth.cloudSyncNotice') }}
+        </p>
+        <p
+          v-if="syncVisualState === 'error' && syncErrorMessage"
+          data-testid="sync-error-message"
+          class="break-words text-xs leading-relaxed text-amber-800"
+        >
+          {{ syncErrorMessage }}
         </p>
       </section>
 

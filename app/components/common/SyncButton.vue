@@ -3,18 +3,23 @@ import { computed } from 'vue';
 import { useBookSync } from '../../composables/useBookSync';
 
 const { t } = useI18n();
-const { isOnline, isSyncing, lastSyncAt, syncVisualState, syncNow } = useBookSync();
+const { isOnline, isSyncing, lastSyncAt, syncVisualState, errorMessage, syncNow } = useBookSync();
 
 const isSyncActive = computed(() => {
   return (
     Boolean(isOnline.value) &&
     syncVisualState.value !== 'unauthenticated' &&
-    syncVisualState.value !== 'offline' &&
-    syncVisualState.value !== 'error'
+    syncVisualState.value !== 'offline'
   );
 });
 
+// A failed sync is not "off": the user is signed in and can retry.
+const hasSyncError = computed(() => isSyncActive.value && syncVisualState.value === 'error');
+
 const statusLabel = computed(() => {
+  if (hasSyncError.value) {
+    return t('sync.error');
+  }
   return isSyncActive.value ? t('sync.online') : t('sync.offline');
 });
 
@@ -41,7 +46,9 @@ const tooltipText = computed(() => {
     case 'offline':
       return t('sync.offlineTooltip');
     case 'error':
-      return t('sync.retryTooltip');
+      return errorMessage.value
+        ? `${t('sync.retryTooltip')} (${errorMessage.value})`
+        : t('sync.retryTooltip');
     case 'syncing':
       return t('sync.syncing');
     case 'success':
@@ -72,13 +79,15 @@ const handleClick = async () => {
     :disabled="isSyncing || !isSyncActive"
     class="whitespace-nowrap shrink-0 text-xs font-medium px-2.5 py-1 rounded-full border transition-all duration-200 select-none active:scale-95 disabled:cursor-not-allowed inline-flex items-center justify-center gap-1.5"
     :class="[
-      isSyncActive
-        ? syncVisualState === 'syncing'
-          ? 'bg-[#C8E695]/30 text-[#3E5725] border-[#C8E695] cursor-wait'
-          : syncVisualState === 'success'
-            ? 'bg-[#C8E695] text-[#3E5725] border-[#3E5725]/30'
-            : 'bg-[#C8E695]/20 text-[#3E5725] border-[#C8E695] hover:bg-[#C8E695]/40 shadow-xs'
-        : 'bg-zinc-100 text-zinc-400 border-zinc-200 hover:bg-zinc-200/80 dark:bg-zinc-800 dark:text-zinc-500 dark:border-zinc-700'
+      hasSyncError
+        ? 'bg-amber-50 text-amber-800 border-amber-200'
+        : isSyncActive
+          ? syncVisualState === 'syncing'
+            ? 'bg-[#C8E695]/30 text-[#3E5725] border-[#C8E695] cursor-wait'
+            : syncVisualState === 'success'
+              ? 'bg-[#C8E695] text-[#3E5725] border-[#3E5725]/30'
+              : 'bg-[#C8E695]/20 text-[#3E5725] border-[#C8E695] hover:bg-[#C8E695]/40 shadow-xs'
+          : 'bg-zinc-100 text-zinc-400 border-zinc-200 hover:bg-zinc-200/80 dark:bg-zinc-800 dark:text-zinc-500 dark:border-zinc-700'
     ]"
     @click="handleClick"
   >

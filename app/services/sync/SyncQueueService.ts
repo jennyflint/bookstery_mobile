@@ -12,6 +12,7 @@ import type {
 } from '../../types';
 
 type RemoteProgressListener = (update: RemoteProgressUpdate) => void;
+type OnlineChangeListener = (isOnline: boolean) => void;
 
 export class SyncQueueService {
   private static instance: SyncQueueService | null = null;
@@ -26,6 +27,8 @@ export class SyncQueueService {
   private isInitialized: boolean = false;
   private currentRun: Promise<SyncRunResult> | null = null;
   private remoteProgressListeners = new Set<RemoteProgressListener>();
+  private onlineChangeListeners = new Set<OnlineChangeListener>();
+  private lastFailureReason: string | null = null;
 
   constructor(
     sqliteService?: SqliteService,
@@ -62,6 +65,9 @@ export class SyncQueueService {
         async (status: ConnectionStatus) => {
           const wasOffline = !this.isOnline;
           this.isOnline = status.connected;
+          for (const listener of this.onlineChangeListeners) {
+            listener(this.isOnline);
+          }
           if (wasOffline && this.isOnline && this.authService.isAuthenticated()) {
             await this.processQueue();
           }
@@ -154,6 +160,14 @@ export class SyncQueueService {
     };
   }
 
+  /** Subscribes to connectivity changes. Returns an unsubscribe function. */
+  onOnlineChange(listener: OnlineChangeListener): () => void {
+    this.onlineChangeListeners.add(listener);
+    return () => {
+      this.onlineChangeListeners.delete(listener);
+    };
+  }
+
   private notifyRemoteProgressApplied(update: RemoteProgressUpdate): void {
     for (const listener of this.remoteProgressListeners) {
       try {
@@ -198,12 +212,18 @@ export class SyncQueueService {
     }
   }
 
+  private recordFailure(err: unknown): void {
+    this.lastFailureReason = err instanceof Error ? err.message : String(err);
+  }
+
   private async runQueue(): Promise<SyncRunResult> {
+    this.lastFailureReason = null;
     let accessToken: string;
     try {
       accessToken = await this.authService.getAccessToken();
     } catch (err) {
       console.warn('[SyncQueueService] Failed to obtain access token:', err);
+      this.recordFailure(err);
       return 'failed';
     }
 
@@ -212,6 +232,7 @@ export class SyncQueueService {
       folderId = await this.folderService.ensureStorageFolder(accessToken);
     } catch (err) {
       console.warn('[SyncQueueService] Failed to resolve Drive storage folder:', err);
+      this.recordFailure(err);
       return 'failed';
     }
 
@@ -302,6 +323,7 @@ export class SyncQueueService {
         } catch (err) {
           console.warn('[SyncQueueService] Failed to sync item:', item.book_id, err);
           hasFailures = true;
+          this.recordFailure(err);
           await this.markFailed(item.id);
         }
       }
@@ -321,7 +343,12 @@ export class SyncQueueService {
       });
     }
 
-    return hasFailures ? 'failed' : 'synced';
+    if (hasFailures) {
+      // The stored folder may be deleted or belong to another account: look it up again next run.
+      this.folderService.clearFolderCache();
+      return 'failed';
+    }
+    return 'synced';
   }
 
   async pullRemoteProgress(folderId: string, accessToken: string): Promise<number> {
@@ -497,7 +524,9 @@ export class SyncQueueService {
   async flushPending(): Promise<void> {
     const result = await this.processQueue({ immediate: true });
     if (result === 'failed') {
-      throw new Error('Sync failed');
+      throw new Error(
+        this.lastFailureReason ? `Sync failed: ${this.lastFailureReason}` : 'Sync failed',
+      );
     }
   }
 

@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { Network } from '@capacitor/network';
 import { SyncQueueService } from '../../../app/services/sync/SyncQueueService';
 import { SqliteService } from '../../../app/services/database/SqliteService';
 import { GoogleAuthService } from '../../../app/services/auth/GoogleAuthService';
@@ -153,6 +154,23 @@ describe('SyncQueueService', () => {
     vi.spyOn(folderService, 'ensureStorageFolder').mockRejectedValue(new Error('403'));
 
     await expect(queueService.flushPending()).rejects.toThrow('Sync failed');
+  });
+
+  it('notifies listeners when connectivity changes', async () => {
+    let emit: ((status: { connected: boolean; connectionType: 'wifi' | 'none' }) => void) | null =
+      null;
+    vi.spyOn(Network, 'addListener').mockImplementation(async (_event, callback) => {
+      emit = callback as typeof emit;
+      return { remove: async () => {} };
+    });
+    const listener = vi.fn();
+    queueService.onOnlineChange(listener);
+    await queueService.init();
+
+    emit!({ connected: false, connectionType: 'none' });
+    emit!({ connected: true, connectionType: 'wifi' });
+
+    expect(listener.mock.calls).toEqual([[false], [true]]);
   });
 
   it('keeps only the newest unsent position per book', async () => {
