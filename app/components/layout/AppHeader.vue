@@ -3,7 +3,6 @@ import { ref } from 'vue';
 import AppLogo from '../ui/AppLogo.vue';
 import NavigationDrawer from '../navigation/NavigationDrawer.vue';
 import SyncButton from '../common/SyncButton.vue';
-import SyncStatusBadge from '../common/SyncStatusBadge.vue';
 import LanguageSwitcher from '../common/LanguageSwitcher.vue';
 import { useCollectionNavigation } from '../../composables/useCollectionNavigation';
 import { useAndroidBackButton, BACK_PRIORITY } from '../../composables/useAndroidBackButton';
@@ -69,7 +68,6 @@ registerBackHandler(() => {
         <div class="shrink-0">
           <SyncButton />
         </div>
-        <SyncStatusBadge class="hidden sm:inline-flex" />
         <LanguageSwitcher />
       </div>
     </div>

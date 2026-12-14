@@ -34,7 +34,6 @@ describe('AppHeader Component', () => {
         stubs: {
           AppLogo: true,
           NavigationDrawer: true,
-          SyncStatusBadge: true,
           LanguageSwitcher: true,
         },
       },
@@ -56,5 +55,8 @@ describe('AppHeader Component', () => {
 
     const syncButtonWrapper = syncButton.element.parentElement;
     expect(syncButtonWrapper?.classList.contains('shrink-0')).toBe(true);
+
+    // A single sync indicator: the status badge would only repeat the button's label.
+    expect(wrapper.find('[data-testid="sync-status-indicator"]').exists()).toBe(false);
   });
 });
