@@ -9,7 +9,7 @@ import { useAiStore } from '../../stores/aiStore';
 import { HIGHLIGHT_COLORS, type HighlightColor, type BookFormat } from '../../types';
 
 const emit = defineEmits<{
-  (e: 'translate', text: string): void;
+  (e: 'translate', text: string, sentence?: string): void;
 }>();
 
 const { t } = useI18n();
@@ -190,7 +190,7 @@ const handleShare = async () => {
 const handleTranslate = () => {
   const text = getSelectionText();
   if (text) {
-    emit('translate', text);
+    emit('translate', text, getSelectionSentence());
     handleDismiss();
   }
 };

@@ -8,6 +8,8 @@ const props = defineProps<{
   isOpen: boolean;
   result: TranslationResult | null;
   bookId?: string | null;
+  /** Book sentence the text was selected in. */
+  contextSentence?: string | null;
 }>();
 
 const emit = defineEmits<{
@@ -49,6 +51,7 @@ const handleSaveToDictionary = async () => {
       props.result.phonetic || null,
       props.result.sourceLang || null,
       props.result.targetLang || null,
+      props.contextSentence || null,
     );
     emit('close');
   }

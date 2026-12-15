@@ -25,6 +25,9 @@ export interface ResolvedVocabularySense {
 /** `due`: words scheduled for today, results move them between boxes. `extra`: free practice. */
 export type PracticeSessionMode = 'due' | 'extra';
 
+/** `match`: pair words with translations. `cloze`: fill the gap in a sentence from a book. */
+export type PracticeGame = 'match' | 'cloze';
+
 /** A word and its translation, cleaned up for the game. */
 export interface PracticeEntry {
   wordId: number;
@@ -34,6 +37,8 @@ export interface PracticeEntry {
   translation: string;
   /** Normalized forms of every saved translation, to keep ambiguous words apart. */
   translationKeys: string[];
+  /** Sentences that contain the word: from the book first, then AI examples. */
+  sentences: string[];
 }
 
 /** Words of one language with translations into one language. */
@@ -54,6 +59,22 @@ export interface MatchRound {
 export interface MatchMismatch {
   wordId: number;
   translationId: number;
+}
+
+/** Where the word is in a sentence: the sentence is `before + answer + after`. */
+export interface ClozeGap {
+  before: string;
+  /** The word as it is written in the sentence. */
+  answer: string;
+  after: string;
+}
+
+/** One gap-fill question: a sentence without the word and the words to choose from. */
+export interface ClozeQuestion {
+  entry: PracticeEntry;
+  gap: ClozeGap;
+  /** The word itself and distractors from the same deck, shuffled. */
+  options: PracticeEntry[];
 }
 
 export interface PracticeAnswerResult {
@@ -80,6 +101,31 @@ export interface MatchBoardProps {
 export interface MatchBoardEmits {
   (e: 'select-word', wordId: number): void;
   (e: 'select-translation', wordId: number): void;
+}
+
+export interface ClozeBoardProps {
+  question: ClozeQuestion;
+  /** The option the user picked, or null while the question is open. */
+  chosenId: number | null;
+}
+
+export interface ClozeBoardEmits {
+  (e: 'choose', wordId: number): void;
+}
+
+export interface PracticeGameOption {
+  game: PracticeGame;
+  label: string;
+  available: boolean;
+}
+
+export interface PracticeGamePickerProps {
+  options: PracticeGameOption[];
+  selected: PracticeGame;
+}
+
+export interface PracticeGamePickerEmits {
+  (e: 'select', game: PracticeGame): void;
 }
 
 export interface PracticeLanguageOption {

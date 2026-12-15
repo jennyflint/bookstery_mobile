@@ -477,6 +477,18 @@
     "matchPrompt": "Tap a word and its translation",
     "words": "Words",
     "translations": "Translations",
-    "roundDone": "All pairs found!"
+    "roundDone": "All pairs found!",
+    "game": "Exercise",
+    "gameMatch": "Pairs",
+    "gameCloze": "Fill the gap",
+    "clozePrompt": "Which word is missing from the sentence?",
+    "clozeGap": "missing word",
+    "clozeHint": "Hint: “{translation}”",
+    "clozeCorrect": "Correct!",
+    "clozeWrong": "The right answer: {word}",
+    "clozeProgress": "Sentence {current} of {total}",
+    "clozeHowItWorks": "Sentences from your books with a saved word left out. Pick the right one. The review schedule is shared with the Pairs game.",
+    "noSentencesTitle": "No sentences from books yet",
+    "noSentencesText": "When you translate a word in the reader and save it, the sentence from the book is now saved with it. Save a few words and they will show up here."
   }
 }

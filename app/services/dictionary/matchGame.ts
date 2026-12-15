@@ -22,7 +22,7 @@ export function shuffle<T>(items: readonly T[], random: RandomFn = Math.random):
 }
 
 /** Two entries clash when a translation on the board would fit both words. */
-function clashes(a: PracticeEntry, b: PracticeEntry): boolean {
+export function clashes(a: PracticeEntry, b: PracticeEntry): boolean {
   return (
     a.wordId === b.wordId ||
     normalizeVocabularyWord(a.word) === normalizeVocabularyWord(b.word) ||

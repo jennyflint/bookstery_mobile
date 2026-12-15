@@ -6,6 +6,7 @@ import {
   matchesVocabularySearch,
 } from '../services/dictionary/vocabularyMerge';
 import { resolveVocabularyLanguages } from '../services/dictionary/vocabularyLanguage';
+import { cleanContextSentence } from '../services/dictionary/clozeGame';
 import type { DictionaryItem, TranslationResult, VocabularyWordRecord } from '../types';
 
 export const useDictionaryStore = defineStore('dictionary', {
@@ -102,6 +103,7 @@ export const useDictionaryStore = defineStore('dictionary', {
       phonetic: string | null = null,
       sourceLang: string | null = null,
       targetLang: string | null = null,
+      contextSentence: string | null = null,
     ): Promise<number> {
       const sqlite = SqliteService.getInstance();
       await sqlite.init();
@@ -124,7 +126,8 @@ export const useDictionaryStore = defineStore('dictionary', {
         general_definition: null,
         synonyms_json: null,
         example_sentence: null,
-        context_sentence: null,
+        // Kept for gap-fill practice; dropped when it is not a real context of the word.
+        context_sentence: cleanContextSentence(sourceText, contextSentence),
         created_at: Date.now(),
         // `auto` means that the translator did not report the language.
         source_lang: sourceLang === 'auto' ? null : sourceLang,

@@ -111,6 +111,8 @@ const viewportRef = ref<InstanceType<typeof ReaderViewport> | null>(null);
 const isSettingsOpen = ref(false);
 const isTranslationOpen = ref(false);
 const activeTranslationResult = ref<TranslationResult | null>(null);
+/** Book sentence of the translated selection, saved with the word for practice. */
+const activeTranslationSentence = ref<string | null>(null);
 const isNavigating = ref(false);
 /** Title of the book that failed to load; non-null shows the error screen. */
 const loadErrorTitle = ref<string | null>(null);
@@ -440,10 +442,11 @@ const handleCloseSettings = () => {
   isSettingsOpen.value = false;
 };
 
-const handleTranslate = async (text: string) => {
+const handleTranslate = async (text: string, sentence?: string) => {
   dismissSelection();
   const trimmed = text.trim();
   if (!trimmed) return;
+  activeTranslationSentence.value = sentence?.trim() || null;
   await translationStore.init();
   const targetLang = translationStore.languageFor(bookId);
 
@@ -482,6 +485,7 @@ const handleTranslate = async (text: string) => {
 const handleCloseTranslation = () => {
   isTranslationOpen.value = false;
   activeTranslationResult.value = null;
+  activeTranslationSentence.value = null;
 };
 
 const startTtsForCurrentPage = async (startIndex: number = 0): Promise<void> => {
@@ -781,8 +785,9 @@ defineExpose({
       :is-open="isTranslationOpen"
       :result="activeTranslationResult"
       :book-id="bookId"
+      :context-sentence="activeTranslationSentence"
       @close="handleCloseTranslation"
-      @retry="handleTranslate"
+      @retry="(text: string) => handleTranslate(text, activeTranslationSentence ?? undefined)"
     />
 
     <HighlightNoteModal />

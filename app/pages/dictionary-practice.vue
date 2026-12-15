@@ -3,11 +3,14 @@ import { computed, onBeforeUnmount, onMounted, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { useVocabularyPracticeStore } from '../stores/vocabularyPracticeStore';
 import { MATCH_PAIRS_PER_ROUND, MATCH_SESSION_SIZE } from '../services/dictionary/matchGame';
+import { CLOZE_SESSION_SIZE } from '../services/dictionary/clozeGame';
 import { useLanguageName } from '../composables/useLanguageName';
-import type { PracticeLanguageOption } from '../types/vocabularyPractice';
+import type { PracticeGameOption, PracticeLanguageOption } from '../types/vocabularyPractice';
 import MatchBoard from '../components/vocabulary/MatchBoard.vue';
 import PracticeLanguagePicker from '../components/vocabulary/PracticeLanguagePicker.vue';
 import PracticeSummaryCard from '../components/vocabulary/PracticeSummaryCard.vue';
+import PracticeGamePicker from '../components/vocabulary/PracticeGamePicker.vue';
+import ClozeBoard from '../components/vocabulary/ClozeBoard.vue';
 
 const { t, locale } = useI18n();
 const router = useRouter();
@@ -18,15 +21,28 @@ const languageName = useLanguageName();
 const MISMATCH_HIGHLIGHT_MS = 900;
 
 const wordCount = computed(() => practice.activeDeck?.entries.length ?? 0);
-const sessionSize = computed(() => Math.min(practice.dueCount, MATCH_SESSION_SIZE));
+const isCloze = computed(() => practice.game === 'cloze');
+const sessionSize = computed(() =>
+  Math.min(practice.gameDueCount, isCloze.value ? CLOZE_SESSION_SIZE : MATCH_SESSION_SIZE),
+);
 const isPlaying = computed(() => practice.isActive && !practice.isFinished);
-const isLastRound = computed(() => practice.roundIndex >= practice.rounds.length - 1);
+const isLastRound = computed(() => practice.stepIndex >= practice.stepCount - 1);
 const progressPercent = computed(() => {
-  const size = practice.currentRound?.words.length ?? 0;
-  if (!size) return 0;
-  const done = practice.roundIndex + practice.matchedIds.length / size;
-  return Math.round((done / practice.rounds.length) * 100);
+  if (!practice.stepCount) return 0;
+  let done = practice.stepIndex;
+  if (isCloze.value) {
+    done += practice.clozeChoiceId === null ? 0 : 1;
+  } else {
+    const size = practice.currentRound?.words.length ?? 0;
+    done += size ? practice.matchedIds.length / size : 0;
+  }
+  return Math.round((done / practice.stepCount) * 100);
 });
+
+const gameOptions = computed<PracticeGameOption[]>(() => [
+  { game: 'match', label: t('practice.gameMatch'), available: practice.canPlay },
+  { game: 'cloze', label: t('practice.gameCloze'), available: practice.canPlayCloze },
+]);
 
 const languageOptions = computed<PracticeLanguageOption[]>(() =>
   practice.decks.map((deck) => {
@@ -118,9 +134,9 @@ const goToDictionary = (): void => {
           class="text-xs font-bold text-zinc-500"
         >
           {{
-            t('practice.progress', {
-              current: practice.roundIndex + 1,
-              total: practice.rounds.length,
+            t(isCloze ? 'practice.clozeProgress' : 'practice.progress', {
+              current: practice.stepIndex + 1,
+              total: practice.stepCount,
             })
           }}
         </span>
@@ -153,6 +169,14 @@ const goToDictionary = (): void => {
         :mode="practice.mode"
         @restart="practice.endSession()"
         @close="goToDictionary"
+      />
+
+      <ClozeBoard
+        v-else-if="practice.currentQuestion"
+        :key="`cloze-${practice.clozeIndex}`"
+        :question="practice.currentQuestion"
+        :chosen-id="practice.clozeChoiceId"
+        @choose="practice.chooseClozeOption"
       />
 
       <MatchBoard
@@ -193,6 +217,26 @@ const goToDictionary = (): void => {
         </div>
 
         <template v-else>
+          <PracticeGamePicker
+            :options="gameOptions"
+            :selected="practice.game"
+            @select="practice.selectGame"
+          />
+        </template>
+
+        <!-- No saved word has a sentence from a book yet -->
+        <div
+          v-if="practice.canPlay && isCloze && !practice.canPlayCloze"
+          data-testid="practice-no-sentences"
+          class="flex flex-col items-center rounded-3xl border border-dashed border-zinc-200 bg-zinc-50 px-6 py-12 text-center"
+        >
+          <h2 class="mb-1 text-base font-bold text-zinc-900">
+            {{ t('practice.noSentencesTitle') }}
+          </h2>
+          <p class="max-w-sm text-sm text-zinc-500">{{ t('practice.noSentencesText') }}</p>
+        </div>
+
+        <template v-else-if="practice.canPlay">
           <div class="grid grid-cols-2 gap-3">
             <div class="app-card rounded-2xl border border-zinc-200/70 bg-white p-4">
               <p class="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
@@ -202,7 +246,7 @@ const goToDictionary = (): void => {
                 data-testid="practice-due-count"
                 class="mt-1 text-3xl font-extrabold text-[#3E5725]"
               >
-                {{ practice.dueCount }}
+                {{ practice.gameDueCount }}
               </p>
             </div>
             <div class="app-card rounded-2xl border border-zinc-200/70 bg-white p-4">
@@ -217,7 +261,7 @@ const goToDictionary = (): void => {
           </div>
 
           <div
-            v-if="practice.dueCount === 0"
+            v-if="practice.gameDueCount === 0"
             class="rounded-2xl bg-[#C8E695]/30 p-4 text-center"
           >
             <p class="text-sm font-bold text-[#3E5725]">{{ t('practice.allDoneTitle') }}</p>
@@ -230,12 +274,15 @@ const goToDictionary = (): void => {
           </div>
 
           <p class="px-1 text-xs leading-relaxed text-zinc-500">
-            {{ t('practice.howItWorks') }} {{ t('practice.onlyWordsHint') }}
+            <template v-if="isCloze">{{ t('practice.clozeHowItWorks') }}</template>
+            <template v-else>
+              {{ t('practice.howItWorks') }} {{ t('practice.onlyWordsHint') }}
+            </template>
           </p>
 
           <div class="flex flex-col gap-2">
             <button
-              v-if="practice.dueCount > 0"
+              v-if="practice.gameDueCount > 0"
               type="button"
               data-testid="practice-start-due"
               class="rounded-2xl bg-[#3E5725] px-4 py-3.5 text-sm font-bold text-white active:scale-[0.98]"

@@ -6,6 +6,7 @@ import type {
 } from '../../types';
 import { resolveVocabularyLanguages } from './vocabularyLanguage';
 import { normalizeVocabularyWord } from './vocabularyMerge';
+import { cleanContextSentence } from './clozeGame';
 
 /** Longer entries are almost always pasted fragments rather than words. */
 const MAX_WORD_LENGTH = 30;
@@ -53,18 +54,34 @@ function translationKey(text: string): string {
   return normalizeVocabularyWord(cleanPracticeTranslation(text));
 }
 
+/** Sentences with the word, the ones from books first; duplicates and non-matches are dropped. */
+function collectSentences(word: string, senses: ResolvedVocabularySense[]): string[] {
+  const raw = [
+    ...senses.map(({ sense }) => sense.context_sentence),
+    ...senses.map(({ sense }) => sense.example_sentence),
+  ];
+  const result: string[] = [];
+  for (const text of raw) {
+    const sentence = cleanContextSentence(word, text);
+    if (sentence && !result.includes(sentence)) result.push(sentence);
+  }
+  return result;
+}
+
 function toEntry(senses: ResolvedVocabularySense[]): PracticeEntry | null {
   const playable = senses.find(({ record, sense }) =>
     isPracticeWord(record.word, sense.translation),
   );
   if (!playable || typeof playable.record.id !== 'number') return null;
+  const word = cleanPracticeWord(playable.record.word);
   return {
     wordId: playable.record.id,
     record: playable.record,
-    word: cleanPracticeWord(playable.record.word),
+    word,
     phonetic: senses.find(({ sense }) => sense.phonetic)?.sense.phonetic ?? null,
     translation: cleanPracticeTranslation(playable.sense.translation),
     translationKeys: [...new Set(senses.map(({ sense }) => translationKey(sense.translation)))],
+    sentences: collectSentences(word, senses),
   };
 }
 

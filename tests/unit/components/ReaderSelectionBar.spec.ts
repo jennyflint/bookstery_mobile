@@ -216,6 +216,7 @@ describe('ReaderSelectionBar Component', () => {
       const readerStore = useReaderStore();
       readerStore.setSelection({
         text: 'Foreign language expression',
+        contextSentence: 'A Foreign language expression was heard.',
         x: 10,
         y: 20,
         width: 80,
@@ -231,7 +232,10 @@ describe('ReaderSelectionBar Component', () => {
       await translateBtn.trigger('click');
 
       expect(wrapper.emitted('translate')).toBeTruthy();
-      expect(wrapper.emitted('translate')?.[0]).toEqual(['Foreign language expression']);
+      expect(wrapper.emitted('translate')?.[0]).toEqual([
+        'Foreign language expression',
+        'A Foreign language expression was heard.',
+      ]);
       // Selection should be dismissed after triggering translate
       expect(readerStore.selection).toBeNull();
     });
@@ -265,7 +269,7 @@ describe('ReaderSelectionBar Component', () => {
       expect(translateBtn.exists()).toBe(true);
       await translateBtn.trigger('click');
 
-      expect(wrapper.emitted('translate')?.[0]).toEqual(['NovelWord']);
+      expect(wrapper.emitted('translate')?.[0]).toEqual(['NovelWord', undefined]);
       expect(readerStore.selection).toBeNull();
       expect(highlightStore.activeSelection).toBeNull();
     });
