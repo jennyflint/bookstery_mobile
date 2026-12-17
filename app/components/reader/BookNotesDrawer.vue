@@ -2,6 +2,7 @@
 import { computed } from 'vue';
 import { useHighlightStore } from '../../stores/highlightStore';
 import { HIGHLIGHT_COLORS, type HighlightColor, type HighlightRecord } from '../../types';
+import { getPdfHighlightPage } from '../../services/engines/pdfHighlightLocator';
 
 const emit = defineEmits<{
   (e: 'navigate', highlight: HighlightRecord): void;
@@ -11,6 +12,15 @@ const { t } = useI18n();
 const highlightStore = useHighlightStore();
 
 const colors: HighlightColor[] = ['yellow', 'green', 'pink', 'blue', 'purple'];
+
+/** Human-readable position of a highlight (PDF locators are JSON with page geometry). */
+const getLocatorLabel = (hl: HighlightRecord): string => {
+  if (hl.format === 'pdf' || hl.format === 'djvu') {
+    const page = getPdfHighlightPage(hl.locator);
+    if (page !== null) return t('highlights.pageLabel', { page });
+  }
+  return hl.locator;
+};
 
 const searchQuery = computed({
   get: () => highlightStore.searchQuery,
@@ -171,7 +181,7 @@ const handleClose = () => {
           @keydown.enter.prevent="handleNavigate(hl)"
         >
           <div class="flex items-center justify-between text-[11px] font-semibold text-zinc-400">
-            <span class="truncate max-w-[200px]">{{ hl.locator }}</span>
+            <span class="truncate max-w-[200px]">{{ getLocatorLabel(hl) }}</span>
             <span
               class="px-2 py-0.5 rounded-full font-bold"
               :style="{

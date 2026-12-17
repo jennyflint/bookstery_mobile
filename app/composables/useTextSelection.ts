@@ -13,6 +13,7 @@ import {
   resetSelectionActivity,
   shouldIgnoreReaderTap,
 } from '../services/selection/SelectionGuard';
+import { buildPdfSelectionLocator } from '../services/engines/pdfHighlightLocator';
 import type { BookFormat, EngineSelectionDetail, TextSelectionDetail } from '../types';
 
 /*
@@ -99,6 +100,19 @@ export function useTextSelection() {
             endOffset = startOffset + range.toString().length;
           } catch {
             // Measurement range error fallback
+          }
+        }
+
+        // PDF page mode: anchor the selection to page-relative rects, so highlights and
+        // notes are drawn at the same place at any zoom. Span offsets mean nothing there.
+        if (readerStore.currentBook?.format === 'pdf') {
+          const pdfLocator = buildPdfSelectionLocator(range, readerStore.currentPage || 1);
+          if (pdfLocator) {
+            detail.locator = pdfLocator;
+            blockId = undefined;
+            partType = undefined;
+            startOffset = undefined;
+            endOffset = undefined;
           }
         }
 

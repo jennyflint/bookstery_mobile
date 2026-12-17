@@ -7,6 +7,8 @@ import { shouldIgnoreReaderTap } from '../../services/selection/SelectionGuard';
 import { extractReflowBlocks } from '../../utils/pdfReflowParser';
 import { renderTextSegments, getHighlightStyle } from '../../utils/highlightRenderer';
 import { useHighlightStore } from '../../stores/highlightStore';
+import { getPdfHighlightPage } from '../../services/engines/pdfHighlightLocator';
+import ReaderInlineNote from './ReaderInlineNote.vue';
 import type { HighlightRecord } from '../../types/highlight';
 import type { ReflowBlock } from '../../types/reflow';
 
@@ -35,13 +37,23 @@ const getBlockSegments = (block: ReflowBlock) => {
   const partType = block.type === 'h2' || block.type === 'h3' ? 'heading' : 'narration';
   const pageHighlights = highlightStore.highlights.filter((hl) => {
     if (hl.format !== 'pdf') return false;
-    const hlPage = parseInt(hl.locator, 10);
-    if (!isNaN(hlPage) && hlPage !== activePageNumber.value) {
-      return false;
-    }
-    return true;
+    const hlPage = getPdfHighlightPage(hl.locator);
+    return hlPage === null || hlPage === activePageNumber.value;
   });
   return renderTextSegments(block.text, block.id, partType, pageHighlights);
+};
+
+/** Highlights with a note inside a block, each once, in reading order. */
+const getBlockNotes = (block: ReflowBlock): HighlightRecord[] => {
+  const seen = new Set<string>();
+  const notes: HighlightRecord[] = [];
+  for (const seg of getBlockSegments(block)) {
+    const hl = seg.highlight;
+    if (!seg.isHighlight || !hl || seen.has(hl.id) || !hl.note?.trim()) continue;
+    seen.add(hl.id);
+    notes.push(hl);
+  }
+  return notes;
 };
 
 const handleHighlightClick = (hl: HighlightRecord): void => {
@@ -463,6 +475,12 @@ onMounted(() => {
               >{{ seg.text }}</mark>
               <template v-else>{{ seg.text }}</template>
             </template>
+            <ReaderInlineNote
+              v-for="hl in getBlockNotes(block)"
+              :key="`note-${hl.id}`"
+              :highlight="hl"
+              @open="handleHighlightClick"
+            />
           </h2>
 
           <h3
@@ -483,6 +501,12 @@ onMounted(() => {
               >{{ seg.text }}</mark>
               <template v-else>{{ seg.text }}</template>
             </template>
+            <ReaderInlineNote
+              v-for="hl in getBlockNotes(block)"
+              :key="`note-${hl.id}`"
+              :highlight="hl"
+              @open="handleHighlightClick"
+            />
           </h3>
 
           <p
@@ -502,6 +526,12 @@ onMounted(() => {
               >{{ seg.text }}</mark>
               <template v-else>{{ seg.text }}</template>
             </template>
+            <ReaderInlineNote
+              v-for="hl in getBlockNotes(block)"
+              :key="`note-${hl.id}`"
+              :highlight="hl"
+              @open="handleHighlightClick"
+            />
           </p>
         </template>
       </article>

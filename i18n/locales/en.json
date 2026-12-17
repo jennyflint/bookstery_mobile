@@ -322,7 +322,8 @@
       "pink": "Pink",
       "blue": "Blue",
       "purple": "Purple"
-    }
+    },
+    "pageLabel": "Page {page}"
   },
   "export": {
     "title": "Export Notes & Highlights",

@@ -5,6 +5,9 @@ import { buildPagesRecap } from './bookText';
 import { PinchZoomController } from './PinchZoomController';
 import { useReaderStore } from '../../stores/readerStore';
 import { extractReflowBlocks } from '../../utils/pdfReflowParser';
+import { HIGHLIGHT_COLORS } from '../../types/highlight';
+import { getHighlightNoteText, truncateNoteText } from './inlineNotes';
+import { getPdfHighlightPage, parsePdfHighlightLocator } from './pdfHighlightLocator';
 import type {
   BookTextExcerpt,
   HighlightRecord,
@@ -59,6 +62,21 @@ export interface CachedPageRender {
   cssWidth: number;
   cssHeight: number;
   dpr: number;
+}
+
+
+/** Rectangle on a rendered page, in unscaled CSS pixels of the page overlay. */
+interface PageBox {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** Converts `#RRGGBB` to an `rgba()` color with the given alpha. */
+function hexToRgba(hex: string, alpha: number): string {
+  const value = parseInt(hex.replace('#', ''), 16);
+  return `rgba(${(value >> 16) & 255}, ${(value >> 8) & 255}, ${value & 255}, ${alpha})`;
 }
 
 export class PdfPageCache {
@@ -1581,17 +1599,29 @@ export class PdfEngine extends BaseEngine {
   }
 
   private restoreHighlightsAllVisible(): void {
-    if (!this.scrollContainer) return;
-    const slots = this.scrollContainer.querySelectorAll<HTMLElement>('.pdf-page-slot');
-    slots.forEach((slot) => {
-      const pageNum = parseInt(slot.dataset.pageNumber || '1', 10);
-      if (this.renderedPages.has(pageNum)) {
-        this.restoreHighlightsForPage(pageNum, slot);
-      }
-    });
+    if (this.scrollContainer) {
+      const slots = this.scrollContainer.querySelectorAll<HTMLElement>('.pdf-page-slot');
+      slots.forEach((slot) => {
+        const pageNum = parseInt(slot.dataset.pageNumber || '1', 10);
+        if (this.renderedPages.has(pageNum)) {
+          this.restoreHighlightsForPage(pageNum, slot);
+        }
+      });
+      return;
+    }
+
+    // Buttons mode: a single page wrapper shows the current page.
+    const pageWrapper = this.container?.querySelector<HTMLElement>('.pdf-page-wrapper');
+    if (pageWrapper) {
+      this.restoreHighlightsForPage(this.currentPageNumber, pageWrapper);
+    }
   }
 
+  /** Draws highlight marks and note stickies of one page over its canvas (the PDF is never changed). */
   private restoreHighlightsForPage(pageNumber: number, slot: HTMLElement): void {
+    // Lets text selections in this page resolve their page number (buttons mode reuses one wrapper).
+    slot.dataset.pageNumber = String(pageNumber);
+
     let overlay = slot.querySelector<SVGSVGElement>('.pdf-highlight-overlay');
     if (!overlay) {
       overlay = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -1601,80 +1631,151 @@ export class PdfEngine extends BaseEngine {
     } else {
       overlay.innerHTML = '';
     }
+    slot.querySelector('.pdf-note-overlay')?.remove();
 
-    const colorMap: Record<string, { fill: string; stroke: string }> = {
-      yellow: { fill: 'rgba(254, 240, 138, 0.45)', stroke: '#CA8A04' },
-      green: { fill: 'rgba(200, 230, 149, 0.45)', stroke: '#3E5725' },
-      pink: { fill: 'rgba(251, 207, 232, 0.45)', stroke: '#DB2777' },
-      blue: { fill: 'rgba(186, 230, 253, 0.45)', stroke: '#0284C7' },
-      purple: { fill: 'rgba(233, 213, 255, 0.45)', stroke: '#9333EA' },
-    };
+    const pageHighlights = this.highlights.filter(
+      (hl) => hl.format === 'pdf' && getPdfHighlightPage(hl.locator) === pageNumber,
+    );
+    if (pageHighlights.length === 0) return;
 
-    const pageHighlights = this.highlights.filter((hl) => {
-      if (hl.format !== 'pdf') return false;
-      try {
-        const parsed = JSON.parse(hl.locator);
-        if (parsed && (parsed.page === pageNumber || parsed.locator === String(pageNumber))) return true;
-      } catch {}
-      const asNum = parseInt(hl.locator, 10);
-      return asNum === pageNumber;
-    });
-
-    const textLayer = slot.querySelector('.pdf-text-layer');
+    const textLayer = slot.querySelector<HTMLElement>('.pdf-text-layer');
     if (!textLayer) return;
 
+    const pageWidth = textLayer.offsetWidth || parseFloat(textLayer.style.width) || slot.offsetWidth;
+    const pageHeight = textLayer.offsetHeight || parseFloat(textLayer.style.height) || slot.offsetHeight;
+    const noteAnchors: Array<{ hl: HighlightRecord; boxes: PageBox[] }> = [];
+
     for (const hl of pageHighlights) {
-      const colors = colorMap[hl.color] || colorMap.green;
-      let drawn = false;
+      const colors = HIGHLIGHT_COLORS[hl.color] ?? HIGHLIGHT_COLORS.green;
+      const svgColors = { fill: hexToRgba(colors.bg, 0.45), stroke: colors.border };
+      const parsed = parsePdfHighlightLocator(hl.locator);
+      const boxes: PageBox[] = [];
 
-      try {
-        const parsed = JSON.parse(hl.locator);
-        if (parsed && Array.isArray(parsed.rects)) {
-          for (const rect of parsed.rects) {
-            this.createSvgRect(overlay, rect.x, rect.y, rect.width, rect.height, colors, hl);
-            drawn = true;
-          }
-        } else if (parsed && Array.isArray(parsed.bounds)) {
-          const [bx, by, bw, bh] = parsed.bounds;
-          this.createSvgRect(overlay, bx, by, bw, bh, colors, hl);
-          drawn = true;
+      if (parsed?.nrects?.length && pageWidth > 0 && pageHeight > 0) {
+        for (const r of parsed.nrects) {
+          boxes.push({ x: r.x * pageWidth, y: r.y * pageHeight, width: r.w * pageWidth, height: r.h * pageHeight });
         }
-      } catch {}
+      } else if (parsed?.rects?.length) {
+        boxes.push(...parsed.rects);
+      } else if (parsed?.bounds) {
+        const [bx, by, bw, bh] = parsed.bounds;
+        boxes.push({ x: bx, y: by, width: bw, height: bh });
+      } else if (hl.selected_text) {
+        const legacyBox = this.findLegacyHighlightBox(hl, slot, textLayer);
+        if (legacyBox) boxes.push(legacyBox);
+      }
 
-      if (!drawn && hl.selected_text) {
-        const spans = Array.from(textLayer.querySelectorAll('span'));
-        const textTarget = hl.selected_text.trim();
-        const slotRect = slot.getBoundingClientRect();
-
-        for (const span of spans) {
-          const spanText = (span.textContent || '').trim();
-          if (!spanText) continue;
-
-          // If contextSentence is provided, prefer matching span within context
-          if (hl.contextSentence && !hl.contextSentence.includes(spanText) && !spanText.includes(textTarget)) {
-            continue;
-          }
-
-          const spanLower = spanText.toLowerCase();
-          const targetLower = textTarget.toLowerCase();
-          if (spanLower.includes(targetLower)) {
-            const spanRect = span.getBoundingClientRect();
-            const matchIdx = spanLower.indexOf(targetLower);
-            const L = spanText.length || 1;
-            const startRatio = Math.max(0, Math.min(1, matchIdx / L));
-            const widthRatio = Math.max(0, Math.min(1 - startRatio, textTarget.length / L));
-
-            const relX = spanRect.left - slotRect.left + spanRect.width * startRatio;
-            const relY = spanRect.top - slotRect.top;
-            const relWidth = Math.max(2, spanRect.width * widthRatio);
-
-            this.createSvgRect(overlay, relX, relY, relWidth, spanRect.height, colors, hl);
-            drawn = true;
-            break; // Stop after first matched occurrence to prevent page-wide proliferation
-          }
-        }
+      for (const box of boxes) {
+        this.createSvgRect(overlay, box.x, box.y, box.width, box.height, svgColors, hl);
+      }
+      if (boxes.length > 0 && getHighlightNoteText(hl)) {
+        noteAnchors.push({ hl, boxes });
       }
     }
+
+    if (noteAnchors.length > 0) {
+      this.renderPageNotes(slot, noteAnchors, pageWidth, pageHeight);
+    }
+  }
+
+  /** Older highlights without geometry: find the first text-layer span that contains the text. */
+  private findLegacyHighlightBox(hl: HighlightRecord, slot: HTMLElement, textLayer: HTMLElement): PageBox | null {
+    const spans = Array.from(textLayer.querySelectorAll('span'));
+    const textTarget = hl.selected_text.trim();
+    const slotRect = slot.getBoundingClientRect();
+    // Client rects include the pinch-zoom transform; overlay coordinates do not.
+    const visualScale = slot.offsetWidth > 0 ? slotRect.width / slot.offsetWidth : 1;
+
+    for (const span of spans) {
+      const spanText = (span.textContent || '').trim();
+      if (!spanText) continue;
+
+      // If contextSentence is provided, prefer matching span within context
+      if (hl.contextSentence && !hl.contextSentence.includes(spanText) && !spanText.includes(textTarget)) {
+        continue;
+      }
+
+      const spanLower = spanText.toLowerCase();
+      const targetLower = textTarget.toLowerCase();
+      if (spanLower.includes(targetLower)) {
+        const spanRect = span.getBoundingClientRect();
+        const matchIdx = spanLower.indexOf(targetLower);
+        const L = spanText.length || 1;
+        const startRatio = Math.max(0, Math.min(1, matchIdx / L));
+        const widthRatio = Math.max(0, Math.min(1 - startRatio, textTarget.length / L));
+
+        return {
+          x: (spanRect.left - slotRect.left + spanRect.width * startRatio) / visualScale,
+          y: (spanRect.top - slotRect.top) / visualScale,
+          width: Math.max(2, (spanRect.width * widthRatio) / visualScale),
+          height: spanRect.height / visualScale,
+        };
+      }
+    }
+    return null;
+  }
+
+  /** Adds a compact note sticky under (or above, near the page bottom) each annotated highlight. */
+  private renderPageNotes(
+    slot: HTMLElement,
+    anchors: Array<{ hl: HighlightRecord; boxes: PageBox[] }>,
+    pageWidth: number,
+    pageHeight: number,
+  ): void {
+    const layer = document.createElement('div');
+    layer.className = 'pdf-note-overlay absolute inset-0 pointer-events-none select-none';
+    layer.style.zIndex = '11';
+
+    const fontSize = Math.max(9, Math.min(14, pageWidth * 0.024));
+    const maxWidth = Math.min(pageWidth * 0.6, 320);
+
+    for (const { hl, boxes } of anchors) {
+      const text = getHighlightNoteText(hl);
+      if (!text) continue;
+      const colors = HIGHLIGHT_COLORS[hl.color] ?? HIGHLIGHT_COLORS.green;
+      const first = boxes.reduce((a, b) => (b.y < a.y ? b : a));
+      const last = boxes.reduce((a, b) => (b.y + b.height > a.y + a.height ? b : a));
+
+      const note = document.createElement('div');
+      note.className = 'pdf-inline-note absolute pointer-events-auto cursor-pointer rounded shadow-sm';
+      note.setAttribute('role', 'note');
+      note.setAttribute('aria-label', text);
+      note.setAttribute('data-note-for', hl.id);
+      note.textContent = `\u270E\u00A0${truncateNoteText(text, 80)}`;
+      Object.assign(note.style, {
+        left: `${Math.max(0, Math.min(last.x, pageWidth - maxWidth))}px`,
+        maxWidth: `${maxWidth}px`,
+        padding: `${fontSize * 0.25}px ${fontSize * 0.5}px`,
+        fontSize: `${fontSize}px`,
+        lineHeight: '1.3',
+        color: '#1F2937',
+        backgroundColor: colors.bg,
+        borderLeft: `3px solid ${colors.border}`,
+        opacity: '0.95',
+        overflow: 'hidden',
+        display: '-webkit-box',
+        webkitLineClamp: '2',
+        webkitBoxOrient: 'vertical',
+        wordBreak: 'break-word',
+        userSelect: 'none',
+        webkitUserSelect: 'none',
+      });
+
+      const belowTop = last.y + last.height + 2;
+      if (belowTop + fontSize * 3 <= pageHeight) {
+        note.style.top = `${belowTop}px`;
+      } else {
+        note.style.bottom = `${Math.max(0, pageHeight - first.y + 2)}px`;
+      }
+
+      note.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.onHighlightClickCallback?.(hl);
+      });
+      layer.appendChild(note);
+    }
+
+    slot.appendChild(layer);
   }
 
   private createSvgRect(

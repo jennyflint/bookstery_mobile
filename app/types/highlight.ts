@@ -77,3 +77,22 @@ export interface ActiveHighlightSelection {
   startOffset?: number;
   endOffset?: number;
 }
+
+/** Rectangle of a PDF highlight as fractions (0..1) of the page size, so it survives zoom and resize. */
+export interface PdfNormalizedRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/**
+ * JSON locator of a PDF highlight. New highlights store `nrects`;
+ * `rects` (CSS pixels) and `bounds` are read for older records only.
+ */
+export interface PdfHighlightLocator {
+  page: number;
+  nrects?: PdfNormalizedRect[];
+  rects?: Array<{ x: number; y: number; width: number; height: number }>;
+  bounds?: [number, number, number, number];
+}

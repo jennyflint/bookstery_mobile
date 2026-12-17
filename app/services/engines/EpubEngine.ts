@@ -3,6 +3,13 @@ import type { Book, Rendition, Location, Contents } from 'epubjs';
 import { BaseEngine } from './BaseEngine';
 import { buildChapterRecap, extractBlockText } from './bookText';
 import {
+  INLINE_NOTE_CLASS,
+  findInlineNoteId,
+  getHighlightNoteText,
+  renderInlineNotes,
+} from './inlineNotes';
+import type { InlineNoteAnchor } from './inlineNotes';
+import {
   SELECTION_SETTLE_MS,
   extractContextSentence,
   getWindowSelectionText,
@@ -35,6 +42,8 @@ export class EpubEngine extends BaseEngine {
   public onSelectionChange?: (detail: EngineSelectionDetail) => void;
   public onPageTap?: (detail: EnginePageTapDetail) => void;
   public onCenterTap?: () => void;
+  /** Colour of every highlight mark added to the rendition, by CFI. */
+  private renderedHighlightColors = new Map<string, string>();
 
   override setHighlights(
     highlights: HighlightRecord[],
@@ -49,21 +58,80 @@ export class EpubEngine extends BaseEngine {
       return;
     }
 
+    const wanted = new Map<string, HighlightRecord>();
     for (const hl of this.highlights) {
       if (hl.format === 'epub' && hl.locator) {
-        try {
-          this.rendition.annotations.add(
-            'highlight',
-            hl.locator,
-            {},
-            () => {
-              this.onHighlightClickCallback?.(hl);
-            },
-            'hl-' + hl.color,
-          );
-        } catch {}
+        wanted.set(hl.locator, hl);
       }
     }
+
+    // Drop marks of deleted or recoloured highlights, so they are never drawn twice.
+    for (const [cfi, color] of this.renderedHighlightColors) {
+      if (wanted.get(cfi)?.color === color) continue;
+      try {
+        this.rendition.annotations.remove(cfi, 'highlight');
+      } catch {}
+      this.renderedHighlightColors.delete(cfi);
+    }
+
+    for (const [cfi, hl] of wanted) {
+      if (this.renderedHighlightColors.has(cfi)) continue;
+      const id = hl.id;
+      try {
+        this.rendition.annotations.add(
+          'highlight',
+          cfi,
+          {},
+          () => {
+            const current = this.highlights.find((h) => h.id === id);
+            if (current) this.onHighlightClickCallback?.(current);
+          },
+          'hl-' + hl.color,
+        );
+        this.renderedHighlightColors.set(cfi, hl.color);
+      } catch {}
+    }
+
+    this.syncInlineNotes();
+  }
+
+  /** Shows highlight notes inside the rendered chapters (the EPUB file itself is never changed). */
+  private syncInlineNotes(): void {
+    let changed = false;
+    for (const contents of this.getContentsList()) {
+      const doc = contents.document;
+      if (!doc?.body) continue;
+      const base = (contents as unknown as { cfiBase?: string }).cfiBase;
+      const prefix = base ? `epubcfi(${base}!` : null;
+
+      const anchors: InlineNoteAnchor[] = [];
+      for (const hl of this.highlights) {
+        if (hl.format !== 'epub' || !hl.locator || !getHighlightNoteText(hl)) continue;
+        // A CFI of another spine item would resolve to a wrong place in this document.
+        if (!prefix || !hl.locator.startsWith(prefix)) continue;
+        try {
+          const range = contents.range(hl.locator);
+          if (range) anchors.push({ highlight: hl, range });
+        } catch {}
+      }
+
+      const hadNotes = doc.querySelector(`.${INLINE_NOTE_CLASS}`) !== null;
+      if (!hadNotes && anchors.length === 0) continue;
+      renderInlineNotes(doc, anchors);
+      changed = true;
+    }
+
+    if (changed) this.refreshHighlightMarks();
+  }
+
+  /** Re-measures highlight marks after the chapter layout changed (e.g. notes were added). */
+  private refreshHighlightMarks(): void {
+    const views = this.rendition?.views() as unknown as
+      | { forEach?: (cb: (view: { pane?: { render: () => void } }) => void) => void }
+      | undefined;
+    try {
+      views?.forEach?.((view) => view.pane?.render());
+    } catch {}
   }
 
   /** Returns the rendered epubjs contents (one per visible iframe). */
@@ -301,6 +369,15 @@ export class EpubEngine extends BaseEngine {
         if (shouldIgnoreReaderTap(win)) {
           return;
         }
+        const noteId = findInlineNoteId(event.target);
+        if (noteId) {
+          const highlight = this.highlights.find((h) => h.id === noteId);
+          if (highlight) {
+            event.stopPropagation();
+            this.onHighlightClickCallback?.(highlight);
+            return;
+          }
+        }
         const target = event.target as Element | null;
         if (target?.closest?.('a[href]')) {
           return;
@@ -412,6 +489,7 @@ export class EpubEngine extends BaseEngine {
     this.book = ePub(bookData as string | ArrayBuffer);
     await this.book.ready;
 
+    this.renderedHighlightColors.clear();
     this.rendition =
       this.paginationMode === 'scroll'
         ? this.book.renderTo(container, {
@@ -589,6 +667,7 @@ export class EpubEngine extends BaseEngine {
         this.rendition.destroy();
       } catch {
       }
+      this.renderedHighlightColors.clear();
       this.rendition =
         this.paginationMode === 'scroll'
           ? this.book.renderTo(this.container, {
