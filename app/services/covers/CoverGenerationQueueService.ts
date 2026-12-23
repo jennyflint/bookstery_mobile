@@ -2,6 +2,7 @@ import { Filesystem, Directory } from '@capacitor/filesystem';
 import { Capacitor } from '@capacitor/core';
 import { CoverExtractorService } from './CoverExtractorService';
 import { SqliteService } from '../database/SqliteService';
+import { saveNativeCover } from './coverStorage';
 import type { BookFormat } from '../../types';
 
 interface CoverTask {
@@ -123,6 +124,10 @@ export class CoverGenerationQueueService {
       ? `${this.coversDir.replace(/\/+$/, '')}/${bookId}.webp`
       : `public/covers/${bookId}.webp`;
     const base64Data = uint8ArrayToBase64(coverBytes);
+
+    if (Capacitor.isNativePlatform() && !isCustomDir) {
+      return await saveNativeCover(bookId, base64Data);
+    }
 
     if (!Capacitor.isNativePlatform() && typeof fetch !== 'undefined') {
       try {

@@ -216,52 +216,54 @@ export class GoogleDriveFolderService {
     title?: string,
     fileSize?: number,
   ): Promise<void> {
-    try {
-      const currentManifest = (await this.fetchManifest(folderId, token)) || {};
-      currentManifest[bookId] = {
-        updatedAt,
-        progressPercentage,
-        ...(title !== undefined ? { title } : {}),
-        ...(fileSize !== undefined ? { fileSize } : {}),
+    const currentManifest = (await this.fetchManifest(folderId, token)) || {};
+    currentManifest[bookId] = {
+      updatedAt,
+      progressPercentage,
+      ...(title !== undefined ? { title } : {}),
+      ...(fileSize !== undefined ? { fileSize } : {}),
+    };
+
+    const content = JSON.stringify(currentManifest);
+    const manifestFileId = await this.findFileInFolder(folderId, this.manifestFileName, token);
+
+    let response: Response;
+    if (manifestFileId) {
+      response = await fetch(`${this.uploadApiBase}/files/${manifestFileId}?uploadType=media`, {
+        method: 'PATCH',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: content,
+      });
+    } else {
+      const metadata = {
+        name: this.manifestFileName,
+        parents: [folderId],
       };
+      const boundary = '-------bookstery_boundary_manifest';
+      const multipartBody =
+        `--${boundary}\r\n` +
+        'Content-Type: application/json; charset=UTF-8\r\n\r\n' +
+        JSON.stringify(metadata) +
+        `\r\n--${boundary}\r\n` +
+        'Content-Type: application/json\r\n\r\n' +
+        content +
+        `\r\n--${boundary}--`;
 
-      const content = JSON.stringify(currentManifest);
-      const manifestFileId = await this.findFileInFolder(folderId, this.manifestFileName, token);
-
-      if (manifestFileId) {
-        await fetch(`${this.uploadApiBase}/files/${manifestFileId}?uploadType=media`, {
-          method: 'PATCH',
-          headers: {
-            Authorization: `Bearer ${token}`,
-            'Content-Type': 'application/json',
-          },
-          body: content,
-        });
-      } else {
-        const metadata = {
-          name: this.manifestFileName,
-          parents: [folderId],
-        };
-        const boundary = '-------bookstery_boundary_manifest';
-        const multipartBody =
-          `--${boundary}\r\n` +
-          'Content-Type: application/json; charset=UTF-8\r\n\r\n' +
-          JSON.stringify(metadata) +
-          `\r\n--${boundary}\r\n` +
-          'Content-Type: application/json\r\n\r\n' +
-          content +
-          `\r\n--${boundary}--`;
-
-        await fetch(`${this.uploadApiBase}/files?uploadType=multipart`, {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${token}`,
-            'Content-Type': `multipart/related; boundary=${boundary}`,
-          },
-          body: multipartBody,
-        });
-      }
-    } catch {
+      response = await fetch(`${this.uploadApiBase}/files?uploadType=multipart`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': `multipart/related; boundary=${boundary}`,
+        },
+        body: multipartBody,
+      });
+    }
+    // Other devices look for new positions only in the manifest: the upload has to be repeated.
+    if (!response.ok) {
+      throw new Error(`Google Drive manifest update failed: ${response.status} ${response.statusText}`);
     }
   }
 

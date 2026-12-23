@@ -153,7 +153,7 @@ export const useScannerStore = defineStore('scanner', {
         const summary = await scanner.scanAllActiveDirectories((count, fileName) => {
           this.currentCheckedCount = count;
           this.currentCheckingFile = fileName;
-        });
+        }, !interactive);
 
         this.lastScanSummary = summary;
         await this.refreshDirectories();

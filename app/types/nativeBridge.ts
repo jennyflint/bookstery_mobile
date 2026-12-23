@@ -53,6 +53,13 @@ export interface NativeCopyToAppStorageResult {
   relativePath: string;
 }
 
+export interface NativeSaveToPublicFolderOptions {
+  /** `file://` URI or path of a file inside the app cache. */
+  path: string;
+  /** Name to show to the user; its extension decides between the gallery and Downloads. */
+  fileName: string;
+}
+
 export interface NativePdfThumbnailOptions {
   uriOrPath: string;
   bookId: string;
@@ -130,6 +137,8 @@ export interface NativeReaderBridgePlugin {
   copyToAppStorage: (
     options: NativeCopyToAppStorageOptions,
   ) => Promise<NativeCopyToAppStorageResult>;
+  /** Copies a file to Pictures/Bookstery (images) or Download/Bookstery (other files). */
+  saveToPublicFolder: (options: NativeSaveToPublicFolderOptions) => Promise<void>;
   generatePdfThumbnail: (options: NativePdfThumbnailOptions) => Promise<NativePdfThumbnailResult>;
   checkStoragePermission: () => Promise<NativeStoragePermissionStatus>;
   requestStoragePermission: (options?: { uri?: string }) => Promise<NativeStoragePermissionStatus>;

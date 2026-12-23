@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useRoute } from 'vue-router';
+import { useChatBookStore } from '../../stores/chatBookStore';
 import type { TabBarItem } from '../../types/navigation';
 
 const { t } = useI18n();
 const route = useRoute();
+const chatBookStore = useChatBookStore();
 
-const tabs: TabBarItem[] = [
+const tabs = computed((): TabBarItem[] => [
   {
     to: '/',
     labelKey: 'nav.library',
@@ -23,6 +25,14 @@ const tabs: TabBarItem[] = [
     ],
   },
   {
+    to: '/conversions',
+    labelKey: 'nav.conversions',
+    badgeCount: chatBookStore.activeCount,
+    iconPaths: [
+      'M17 8h2a2 2 0 012 2v6a2 2 0 01-2 2h-2v4l-4-4H9a2 2 0 01-1.414-.586m0 0L11 14h4a2 2 0 002-2V6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2v4l.586-.586z',
+    ],
+  },
+  {
     to: '/settings',
     labelKey: 'nav.settings',
     iconPaths: [
@@ -30,12 +40,12 @@ const tabs: TabBarItem[] = [
       'M15 12a3 3 0 11-6 0 3 3 0 016 0z',
     ],
   },
-];
+]);
 
 const activeTo = computed<string>(() => {
   // Route can be missing when the bar is rendered outside a router context (e.g. unit tests)
   const path: string = (route as ReturnType<typeof useRoute> | undefined)?.path ?? '';
-  const match = tabs.find(
+  const match = tabs.value.find(
     (tab) =>
       (tab.to === '/' ? path === '/' : path.startsWith(tab.to)) ||
       (tab.activePrefixes ?? []).some((prefix) => path.startsWith(prefix)),
@@ -59,7 +69,7 @@ const activeTo = computed<string>(() => {
         :class="activeTo === tab.to ? 'font-semibold text-indigo-600' : 'font-medium text-zinc-500'"
       >
         <span
-          class="flex h-8 w-14 items-center justify-center rounded-full transition-colors duration-200"
+          class="relative flex h-8 w-14 items-center justify-center rounded-full transition-colors duration-200"
           :style="{
             backgroundColor:
               activeTo === tab.to
@@ -82,6 +92,13 @@ const activeTo = computed<string>(() => {
               :d="d"
             />
           </svg>
+          <span
+            v-if="tab.badgeCount"
+            :data-testid="`tab-badge-${tab.to.slice(1)}`"
+            class="absolute right-1.5 top-0 flex h-4 min-w-4 items-center justify-center rounded-full bg-[#3E5725] px-1 text-[10px] font-bold text-white"
+          >
+            {{ tab.badgeCount }}
+          </span>
         </span>
         <span class="leading-none">{{ t(tab.labelKey) }}</span>
       </NuxtLink>

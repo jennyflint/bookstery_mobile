@@ -102,6 +102,18 @@ describe('useReader Composable', () => {
     expect(readerStore.currentBook?.format).toBe('mobi');
   });
 
+  it('should not show a book that was closed while it was loading', async () => {
+    const { openBook, closeBook, activeEngine } = useReader();
+    const readerStore = useReaderStore();
+    const opening = openBook(container, mockPdfBook, new Uint8Array([1, 2, 3]));
+    closeBook();
+    await opening;
+
+    expect(activeEngine.value).toBeNull();
+    expect(container.innerHTML).toBe('');
+    expect(readerStore.isRendering).toBe(false);
+  });
+
   it('should throw an error for unsupported book format', async () => {
     const { openBook } = useReader();
     const invalidBook = { ...mockPdfBook, format: 'txt' as unknown as 'pdf' };

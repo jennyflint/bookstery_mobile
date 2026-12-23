@@ -63,7 +63,7 @@ describe('BookCard Component', () => {
 
     const img = wrapper.find('img');
     expect(img.exists()).toBe(true);
-    expect(img.attributes('src')).toBe('/img/covers/default.webp');
+    expect(img.attributes('src')).toBe('/img/covers/default-480.webp');
   });
 
   it('should switch to default fallback cover when image error event fires and no cache exists', async () => {
@@ -78,7 +78,7 @@ describe('BookCard Component', () => {
 
     await img.trigger('error');
 
-    expect(img.attributes('src')).toBe('/img/covers/default.webp');
+    expect(img.attributes('src')).toBe('/img/covers/default-480.webp');
   });
 
   it('should not render pinned badge when is_pinned is 0 or undefined', () => {

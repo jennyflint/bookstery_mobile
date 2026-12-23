@@ -16,6 +16,7 @@ export * from './volume';
 export * from './mobi';
 export * from './djvu';
 export * from './vocabularyPractice';
+export * from './chatBook';
 
 export type BookFormat = 'pdf' | 'epub' | 'fb2' | 'mobi' | 'djvu';
 
@@ -86,6 +87,13 @@ export type ReaderTextSource = Pick<
   'getVisibleText' | 'getCurrentPageText' | 'getRecapText'
 >;
 
+/** A reading position as it is saved in the database and synced. */
+export interface ReadingPosition {
+  bookId: string;
+  locator: string;
+  percentage: number;
+}
+
 export interface ReaderEngineInterface {
   init(
     container: HTMLElement,
@@ -114,8 +122,13 @@ export interface ReaderEngineInterface {
   resetZoom?(): void;
   onLocationChange?: (location: ReaderLocation) => void;
   destroy(): void;
-  /** Text to read aloud: in reflowable formats it is the whole chapter or the whole book. */
+  /**
+   * Text to read aloud, from the reading position: to the end of the page, or of the chapter or
+   * the book in formats that scroll. `next()` then shows the text that follows it.
+   */
   getCurrentPageText?(): Promise<string> | string;
+  /** True when `getCurrentPageText` returns the rest of the book. */
+  readonly readsToBookEnd?: boolean;
   /** Text on the screen, for engines whose `getCurrentPageText` returns more than that. */
   getVisibleText?(): Promise<string> | string;
   /** What was read before the current chapter or page; null when the book has no text there. */

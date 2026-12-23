@@ -27,6 +27,8 @@ export default defineNuxtConfig({
         process.env.NUXT_PUBLIC_GOOGLE_WEB_CLIENT_ID ||
         process.env.VITE_GOOGLE_WEB_CLIENT_ID ||
         '',
+      // Base URL of the Bookstery backend, without a trailing slash.
+      booksteryApiUrl: (process.env.NUXT_PUBLIC_BOOKSTERY_API_URL || '').replace(/\/+$/, ''),
     },
   },
   modules: ['@nuxt/eslint', '@nuxtjs/i18n', '@nuxtjs/tailwindcss', '@pinia/nuxt'],

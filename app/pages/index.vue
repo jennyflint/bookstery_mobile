@@ -11,6 +11,7 @@ import { useAndroidBackButton, BACK_PRIORITY } from '../composables/useAndroidBa
 import type { BookRecord } from '../types';
 import AppHeader from '../components/layout/AppHeader.vue';
 import BookGrid from '../components/library/BookGrid.vue';
+import ChatBookJobList from '../components/library/ChatBookJobList.vue';
 import DeviceScannerModal from '../components/library/DeviceScannerModal.vue';
 import GoogleSignInButton from '../components/auth/GoogleSignInButton.vue';
 import AppTabBar from '../components/layout/AppTabBar.vue';
@@ -81,6 +82,8 @@ const handleImported = async () => {
           {{ t('auth.cloudSyncNotice') }}
         </p>
       </div>
+
+      <ChatBookJobList class="mb-4" />
 
       <BookGrid
         :is-loading="libraryStore.isLoading"

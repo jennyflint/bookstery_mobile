@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { ref, watch, onMounted } from 'vue';
 import { useHighlightStore } from '../../stores/highlightStore';
+import { useStatusMessage } from '../../composables/useStatusMessage';
 import { QuoteCardGeneratorService } from '../../services/export/QuoteCardGeneratorService';
-import type { QuoteCardAspectRatio, QuoteCardTheme } from '../../types';
+import type { QuoteCardAspectRatio, QuoteCardOptions, QuoteCardTheme } from '../../types';
 
 const { t } = useI18n();
 const highlightStore = useHighlightStore();
@@ -12,7 +13,7 @@ const canvasRef = ref<HTMLCanvasElement | null>(null);
 const currentTheme = ref<QuoteCardTheme>('sepia');
 const currentAspectRatio = ref<QuoteCardAspectRatio>('portrait');
 const isGenerating = ref(false);
-const actionMessage = ref<string | null>(null);
+const { statusMessage, isStatusError, showStatus, clearStatus } = useStatusMessage();
 
 const themes: QuoteCardTheme[] = ['sepia', 'green', 'oled', 'white'];
 
@@ -62,50 +63,39 @@ onMounted(() => {
   }
 });
 
-const handleSaveToGallery = async () => {
-  if (!highlightStore.quoteCardOptions) return;
+const runCardAction = async (action: (options: QuoteCardOptions) => Promise<void>) => {
+  const options = highlightStore.quoteCardOptions;
+  if (!options) return;
   isGenerating.value = true;
-  actionMessage.value = null;
+  clearStatus();
 
   try {
-    await generatorService.saveToDevice({
+    await action({
       theme: currentTheme.value,
       aspectRatio: currentAspectRatio.value,
-      quoteText: highlightStore.quoteCardOptions.quoteText,
-      bookTitle: highlightStore.quoteCardOptions.bookTitle,
-      author: highlightStore.quoteCardOptions.author,
-      highlightColor: highlightStore.quoteCardOptions.highlightColor,
+      quoteText: options.quoteText,
+      bookTitle: options.bookTitle,
+      author: options.author,
+      highlightColor: options.highlightColor,
     });
-    actionMessage.value = t('quoteCard.savedSuccess');
-    setTimeout(() => {
-      actionMessage.value = null;
-    }, 2500);
   } catch (err) {
-    console.error('Failed to save quote card to gallery:', err);
+    console.error('Failed to export quote card:', err);
+    showStatus(t('quoteCard.failed'), true);
   } finally {
     isGenerating.value = false;
   }
 };
 
-const handleShareImage = async () => {
-  if (!highlightStore.quoteCardOptions) return;
-  isGenerating.value = true;
+const handleSaveToGallery = () =>
+  runCardAction(async (options) => {
+    await generatorService.saveToDevice(options);
+    showStatus(t('quoteCard.savedSuccess'));
+  });
 
-  try {
-    await generatorService.shareQuoteCard({
-      theme: currentTheme.value,
-      aspectRatio: currentAspectRatio.value,
-      quoteText: highlightStore.quoteCardOptions.quoteText,
-      bookTitle: highlightStore.quoteCardOptions.bookTitle,
-      author: highlightStore.quoteCardOptions.author,
-      highlightColor: highlightStore.quoteCardOptions.highlightColor,
-    });
-  } catch (err) {
-    console.error('Failed to share quote card:', err);
-  } finally {
-    isGenerating.value = false;
-  }
-};
+const handleShareImage = () =>
+  runCardAction(async (options) => {
+    await generatorService.shareQuoteCard(options);
+  });
 
 const handleClose = () => {
   highlightStore.closeQuoteCardModal();
@@ -156,10 +146,12 @@ const handleClose = () => {
       </div>
 
       <div
-        v-if="actionMessage"
-        class="py-2 px-3 bg-emerald-950/80 border border-emerald-800 rounded-xl text-center text-xs font-semibold text-emerald-300 animate-in fade-in"
+        v-if="statusMessage"
+        data-testid="quote-card-status"
+        class="py-2 px-3 border rounded-xl text-center text-xs font-semibold animate-in fade-in"
+        :class="isStatusError ? 'bg-red-950/80 border-red-800 text-red-300' : 'bg-emerald-950/80 border-emerald-800 text-emerald-300'"
       >
-        {{ actionMessage }}
+        {{ statusMessage }}
       </div>
 
       <div class="flex flex-col gap-2">

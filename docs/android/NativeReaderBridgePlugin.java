@@ -3,23 +3,27 @@ package com.bookstery.app;
 import android.Manifest;
 import android.content.ActivityNotFoundException;
 import android.content.ContentResolver;
+import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.pdf.PdfRenderer;
+import android.media.MediaScannerConnection;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
 import android.os.ParcelFileDescriptor;
 import android.provider.DocumentsContract;
+import android.provider.MediaStore;
 import android.provider.OpenableColumns;
 import android.provider.Settings;
 import android.util.Base64;
 import android.view.KeyEvent;
 import android.webkit.MimeTypeMap;
 
+import androidx.annotation.RequiresApi;
 import androidx.core.content.ContextCompat;
 
 import com.getcapacitor.JSArray;
@@ -32,10 +36,12 @@ import com.getcapacitor.annotation.Permission;
 import com.getcapacitor.annotation.PermissionCallback;
 
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -44,6 +50,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -55,7 +62,8 @@ import java.util.concurrent.Executors;
 @CapacitorPlugin(
     name = "NativeReaderBridge",
     permissions = {
-        @Permission(strings = { Manifest.permission.READ_EXTERNAL_STORAGE }, alias = "legacyStorage")
+        @Permission(strings = { Manifest.permission.READ_EXTERNAL_STORAGE }, alias = "legacyStorage"),
+        @Permission(strings = { Manifest.permission.WRITE_EXTERNAL_STORAGE }, alias = "legacyWrite")
     }
 )
 public class NativeReaderBridgePlugin extends Plugin {
@@ -67,7 +75,11 @@ public class NativeReaderBridgePlugin extends Plugin {
     // Multiple of 3 so Base64 chunks concatenate into exactly the same text as one full encoding.
     private static final int HASH_CHUNK_SIZE = 3 * 64 * 1024;
     private static final String STREAM_CACHE_DIR = "book_streams";
+    private static final long STREAM_CACHE_MAX_BYTES = 512L * 1024 * 1024;
+    // File systems allow 255 bytes per name; the rest is left for the hash prefix and ".part".
+    private static final int MAX_FILE_NAME_BYTES = 180;
     private static final String COVERS_DIR = "covers";
+    private static final String PUBLIC_FOLDER = "Bookstery";
     private static final String EXTERNAL_STORAGE_AUTHORITY = "com.android.externalstorage.documents";
 
     private static final Set<String> SKIPPED_DIRECTORIES = new HashSet<>(Arrays.asList(
@@ -76,6 +88,8 @@ public class NativeReaderBridgePlugin extends Plugin {
 
     // PdfRenderer is not thread safe; thumbnails are rendered one at a time.
     private static final Object PDF_LOCK = new Object();
+    // One lock per cached document: two threads must not write the same copy together.
+    private static final ConcurrentHashMap<String, Object> STREAM_CACHE_LOCKS = new ConcurrentHashMap<>();
 
     private final ExecutorService io = Executors.newFixedThreadPool(3);
     private volatile boolean volumeInterceptionEnabled = false;
@@ -350,11 +364,17 @@ public class NativeReaderBridgePlugin extends Plugin {
         return relative.isEmpty() ? root : root + "/" + relative;
     }
 
-    private static String stripFileScheme(String value) {
-        if (value.startsWith("file://")) {
-            return Uri.decode(value.substring("file://".length()));
+    /**
+     * Turns a path or a file:// URI into a file. The scanner builds "file://" + a raw path, other
+     * sources percent-encode it, so a name with "%" is decoded only when the raw one is missing.
+     */
+    private static File toLocalFile(String value) {
+        if (!value.startsWith("file://")) {
+            return new File(value);
         }
-        return value;
+        String raw = value.substring("file://".length());
+        File file = new File(raw);
+        return raw.indexOf('%') < 0 || file.exists() ? file : new File(Uri.decode(raw));
     }
 
     private File resolveTargetDirectory(String target) {
@@ -362,7 +382,7 @@ public class NativeReaderBridgePlugin extends Plugin {
             File pub = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
             return (pub != null && pub.exists()) ? pub : new File("/storage/emulated/0/Download");
         }
-        String stripped = stripFileScheme(target);
+        String stripped = toLocalFile(target).getPath();
         if ("/storage/emulated/0/Download".equalsIgnoreCase(stripped) || "/storage/emulated/0/Downloads".equalsIgnoreCase(stripped)) {
             File pub = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
             return (pub != null && pub.exists()) ? pub : new File(stripped);
@@ -398,7 +418,7 @@ public class NativeReaderBridgePlugin extends Plugin {
                     result.put("size", cached.length());
                     result.put("cached", reused[0]);
                 } else {
-                    File file = new File(stripFileScheme(target));
+                    File file = toLocalFile(target);
                     if (!file.isFile()) {
                         call.reject("File not found: " + file.getAbsolutePath());
                         return;
@@ -478,6 +498,132 @@ public class NativeReaderBridgePlugin extends Plugin {
         });
     }
 
+    /**
+     * Copies a file from the app cache to where the user can find it: images go to the gallery
+     * (Pictures/Bookstery), other files to Download/Bookstery. An existing file is never replaced.
+     */
+    @PluginMethod
+    public void saveToPublicFolder(final PluginCall call) {
+        // Android 10+ lets an app add its own files through MediaStore without any permission.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q && !isLegacyWriteGranted()) {
+            requestPermissionForAlias("legacyWrite", call, "legacyWritePermissionCallback");
+            return;
+        }
+        copyToPublicFolder(call);
+    }
+
+    @PermissionCallback
+    private void legacyWritePermissionCallback(PluginCall call) {
+        if (isLegacyWriteGranted()) {
+            copyToPublicFolder(call);
+        } else {
+            call.reject("Storage permission denied");
+        }
+    }
+
+    private boolean isLegacyWriteGranted() {
+        return ContextCompat.checkSelfPermission(getContext(), Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            == android.content.pm.PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void copyToPublicFolder(final PluginCall call) {
+        final String source = call.getString("path");
+        final String fileName = call.getString("fileName");
+        if (source == null || source.isEmpty() || fileName == null || fileName.isEmpty()) {
+            call.reject("path and fileName are required");
+            return;
+        }
+
+        io.execute(() -> {
+            try {
+                File file = toLocalFile(source);
+                ensureInside(getContext().getCacheDir(), file);
+                String name = sanitizeFileName(fileName);
+                String extension = name.substring(name.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT);
+                String knownType = MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension);
+                String mimeType = knownType == null ? "application/octet-stream" : knownType;
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    addToMediaStore(file, name, mimeType);
+                } else {
+                    copyToLegacyFolder(file, name, mimeType);
+                }
+                call.resolve();
+            } catch (Exception e) {
+                call.reject("Save failed: " + e.getMessage(), e);
+            }
+        });
+    }
+
+    @RequiresApi(Build.VERSION_CODES.Q)
+    private void addToMediaStore(File source, String name, String mimeType) throws IOException {
+        boolean isImage = mimeType.startsWith("image/");
+        ContentResolver resolver = getContext().getContentResolver();
+        ContentValues values = new ContentValues();
+        values.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
+        values.put(MediaStore.MediaColumns.MIME_TYPE, mimeType);
+        values.put(MediaStore.MediaColumns.RELATIVE_PATH, publicDirectory(isImage) + "/" + PUBLIC_FOLDER);
+        // Hidden from other apps until it is complete.
+        values.put(MediaStore.MediaColumns.IS_PENDING, 1);
+        Uri item = resolver.insert(
+            isImage ? MediaStore.Images.Media.EXTERNAL_CONTENT_URI : MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+            values
+        );
+        if (item == null) {
+            throw new IOException("MediaStore did not create " + name);
+        }
+        try {
+            copyFile(source, resolver.openOutputStream(item));
+            ContentValues done = new ContentValues();
+            done.put(MediaStore.MediaColumns.IS_PENDING, 0);
+            resolver.update(item, done, null, null);
+        } catch (IOException | RuntimeException e) {
+            resolver.delete(item, null, null);
+            throw e;
+        }
+    }
+
+    private void copyToLegacyFolder(File source, String name, String mimeType) throws IOException {
+        File root = Environment.getExternalStoragePublicDirectory(publicDirectory(mimeType.startsWith("image/")));
+        File dir = new File(root, PUBLIC_FOLDER);
+        if (!dir.isDirectory() && !dir.mkdirs()) {
+            throw new IOException("Cannot create " + dir.getAbsolutePath());
+        }
+        int dot = name.lastIndexOf('.');
+        String base = dot > 0 ? name.substring(0, dot) : name;
+        String extension = dot > 0 ? name.substring(dot) : "";
+        File dest = new File(dir, name);
+        for (int number = 1; dest.exists(); number++) {
+            dest = new File(dir, base + " (" + number + ")" + extension);
+        }
+        try {
+            copyFile(source, new FileOutputStream(dest));
+        } catch (IOException e) {
+            dest.delete();
+            throw e;
+        }
+        MediaScannerConnection.scanFile(
+            getContext(), new String[] { dest.getAbsolutePath() }, new String[] { mimeType }, null
+        );
+    }
+
+    private static String publicDirectory(boolean isImage) {
+        return isImage ? Environment.DIRECTORY_PICTURES : Environment.DIRECTORY_DOWNLOADS;
+    }
+
+    /** Copies the file and closes the output. */
+    private static void copyFile(File source, OutputStream target) throws IOException {
+        if (target == null) {
+            throw new IOException("Cannot open the destination");
+        }
+        try (OutputStream out = target; InputStream in = new FileInputStream(source)) {
+            byte[] buffer = new byte[COPY_BUFFER_SIZE];
+            int read;
+            while ((read = in.read(buffer)) > 0) {
+                out.write(buffer, 0, read);
+            }
+        }
+    }
+
     private File cacheContentUri(Uri uri, boolean[] reused) throws IOException {
         long size = -1L;
         long modified = 0L;
@@ -503,14 +649,25 @@ public class NativeReaderBridgePlugin extends Plugin {
         }
         File cached = new File(dir, sha1(uri.toString()) + "_" + sanitizeFileName(displayName));
 
-        boolean sizeMatches = size >= 0 && cached.length() == size;
-        boolean timeMatches = modified <= 0 || cached.lastModified() == modified;
-        if (cached.isFile() && sizeMatches && timeMatches) {
-            reused[0] = true;
+        Object newLock = new Object();
+        Object existingLock = STREAM_CACHE_LOCKS.putIfAbsent(cached.getName(), newLock);
+        synchronized (existingLock != null ? existingLock : newLock) {
+            boolean sizeMatches = size >= 0 && cached.length() == size;
+            boolean timeMatches = modified <= 0 || cached.lastModified() == modified;
+            reused[0] = cached.isFile() && sizeMatches && timeMatches;
+            if (!reused[0]) {
+                copyIntoCache(uri, cached);
+                if (modified > 0) {
+                    cached.setLastModified(modified);
+                }
+                trimStreamCache(dir, cached);
+            }
             return cached;
         }
+    }
 
-        File tmp = new File(dir, cached.getName() + ".part");
+    private void copyIntoCache(Uri uri, File cached) throws IOException {
+        File tmp = new File(cached.getParentFile(), cached.getName() + ".part");
         try (InputStream in = getContext().getContentResolver().openInputStream(uri);
              OutputStream out = new FileOutputStream(tmp)) {
             if (in == null) {
@@ -533,11 +690,28 @@ public class NativeReaderBridgePlugin extends Plugin {
             tmp.delete();
             throw new IOException("Cannot finalize " + cached.getAbsolutePath());
         }
-        if (modified > 0) {
-            cached.setLastModified(modified);
+    }
+
+    /** Removes the oldest copies once the cache is too large. Every copy can be made again. */
+    private static void trimStreamCache(File dir, File keep) {
+        File[] files = dir.listFiles((parent, name) -> !name.endsWith(".part"));
+        if (files == null) {
+            return;
         }
-        reused[0] = false;
-        return cached;
+        long total = 0L;
+        for (File file : files) {
+            total += file.length();
+        }
+        Arrays.sort(files, (a, b) -> Long.compare(a.lastModified(), b.lastModified()));
+        for (File file : files) {
+            if (total <= STREAM_CACHE_MAX_BYTES) {
+                return;
+            }
+            long length = file.length();
+            if (!file.equals(keep) && file.delete()) {
+                total -= length;
+            }
+        }
     }
 
     private InputStream openInput(String target) throws IOException {
@@ -550,7 +724,7 @@ public class NativeReaderBridgePlugin extends Plugin {
             }
             return stream;
         }
-        return new java.io.FileInputStream(new File(stripFileScheme(target)));
+        return new FileInputStream(toLocalFile(target));
     }
 
     private static int readFully(InputStream in, byte[] buffer) throws IOException {
@@ -575,7 +749,28 @@ public class NativeReaderBridgePlugin extends Plugin {
 
     private static String sanitizeFileName(String name) {
         String cleaned = name.replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]", "_");
-        return cleaned.isEmpty() ? "book" : cleaned;
+        return cleaned.isEmpty() ? "book" : limitFileName(cleaned);
+    }
+
+    /** Shortens a name to what file systems accept (a Cyrillic letter takes two bytes), keeping its extension. */
+    private static String limitFileName(String name) {
+        if (utf8Length(name) <= MAX_FILE_NAME_BYTES) {
+            return name;
+        }
+        int dot = name.toLowerCase(Locale.ROOT).endsWith(".fb2.zip")
+            ? name.length() - ".fb2.zip".length()
+            : name.lastIndexOf('.');
+        String extension = dot > 0 && name.length() - dot <= 10 ? name.substring(dot) : "";
+        int end = name.length() - extension.length();
+        while (end > 0 && utf8Length(name.substring(0, end)) + utf8Length(extension) > MAX_FILE_NAME_BYTES) {
+            // Whole characters only: half of a surrogate pair is not a valid name.
+            end = name.offsetByCodePoints(end, -1);
+        }
+        return name.substring(0, end) + extension;
+    }
+
+    private static int utf8Length(String value) {
+        return value.getBytes(StandardCharsets.UTF_8).length;
     }
 
     private static String sha1(String value) {
@@ -654,7 +849,7 @@ public class NativeReaderBridgePlugin extends Plugin {
             File cached = cacheContentUri(uri, new boolean[1]);
             return ParcelFileDescriptor.open(cached, ParcelFileDescriptor.MODE_READ_ONLY);
         }
-        return ParcelFileDescriptor.open(new File(stripFileScheme(target)), ParcelFileDescriptor.MODE_READ_ONLY);
+        return ParcelFileDescriptor.open(toLocalFile(target), ParcelFileDescriptor.MODE_READ_ONLY);
     }
 
     /** Renders page 0 and always releases page, renderer and descriptor. Returns {width, height}. */

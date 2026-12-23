@@ -39,7 +39,8 @@ import java.util.concurrent.Executors;
 /**
  * Native Google Auth plugin for Bookstery Mobile.
  * Authenticates purely via Android OAuth 2.0 Client ID (package name + APK SHA-1 fingerprint)
- * without requiring a Web Client ID or server backend.
+ * without requiring a Web Client ID. Only {@code getIdToken} uses the Web Client ID, as the
+ * serverClientId of the ID token sent to the Bookstery backend.
  */
 @CapacitorPlugin(name = "BooksteryGoogleAuth")
 public class BooksteryGoogleAuthPlugin extends Plugin {
@@ -250,6 +251,80 @@ public class BooksteryGoogleAuthPlugin extends Plugin {
             pendingAccount = null;
             call.reject("Consent denied during token refresh.", "USER_CONSENT_DENIED");
         }
+    }
+
+    /**
+     * Returns a Google ID token issued for the given server (Web) client id, for the
+     * Bookstery backend login. Tries a silent sign-in first and falls back to the
+     * account picker when Google asks for an interactive sign-in.
+     */
+    @PluginMethod
+    public void getIdToken(PluginCall call) {
+        String serverClientId = call.getString("serverClientId");
+        if (serverClientId == null || serverClientId.trim().isEmpty()) {
+            call.reject("serverClientId is required", "MISSING_SERVER_CLIENT_ID");
+            return;
+        }
+        GoogleSignInClient client = buildIdTokenClient(serverClientId.trim());
+        boolean interactive = call.getBoolean("interactive", true);
+        client.silentSignIn().addOnCompleteListener(getActivity(), task -> {
+            if (task.isSuccessful() && task.getResult() != null && task.getResult().getIdToken() != null) {
+                resolveIdToken(call, task.getResult());
+                return;
+            }
+            if (!interactive) {
+                call.reject("Silent Google sign-in failed", "SIGN_IN_REQUIRED");
+                return;
+            }
+            startActivityForResult(call, client.getSignInIntent(), "handleIdTokenSignInResult");
+        });
+    }
+
+    @ActivityCallback
+    private void handleIdTokenSignInResult(PluginCall call, ActivityResult result) {
+        if (call == null) {
+            return;
+        }
+        Task<GoogleSignInAccount> task = GoogleSignIn.getSignedInAccountFromIntent(result.getData());
+        try {
+            GoogleSignInAccount account = task.getResult(ApiException.class);
+            if (account == null || account.getIdToken() == null) {
+                call.reject("Google Sign-In returned no ID token.", "NO_ID_TOKEN");
+                return;
+            }
+            resolveIdToken(call, account);
+        } catch (ApiException e) {
+            int statusCode = e.getStatusCode();
+            call.reject("Google Sign-In failed (code " + statusCode + "): " + getDiagnosticMessage(statusCode), String.valueOf(statusCode), e);
+        } catch (Exception e) {
+            call.reject("Google Sign-In failed: " + e.getMessage(), e);
+        }
+    }
+
+    private GoogleSignInClient buildIdTokenClient(String serverClientId) {
+        GoogleSignInOptions.Builder builder = new GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)
+                .requestIdToken(serverClientId)
+                .requestEmail()
+                .requestProfile()
+                // Same scopes as the main client: this account replaces the stored signed-in one.
+                .requestScopes(
+                        new Scope("https://www.googleapis.com/auth/drive.file"),
+                        new Scope("https://www.googleapis.com/auth/drive.appdata")
+                );
+        GoogleSignInAccount current = GoogleSignIn.getLastSignedInAccount(getContext());
+        if (current != null && current.getEmail() != null) {
+            // Keep the backend session on the account the app is signed in with.
+            builder.setAccountName(current.getEmail());
+        }
+        GoogleSignInOptions gso = builder.build();
+        return GoogleSignIn.getClient(getActivity() != null ? getActivity() : getContext(), gso);
+    }
+
+    private void resolveIdToken(PluginCall call, GoogleSignInAccount account) {
+        JSObject result = new JSObject();
+        result.put("idToken", account.getIdToken());
+        result.put("email", account.getEmail() != null ? account.getEmail() : "");
+        call.resolve(result);
     }
 
     @PluginMethod

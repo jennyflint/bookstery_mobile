@@ -8,6 +8,10 @@ import * as NativeBridgeModule from '../../../app/services/NativeReaderBridge';
 import { FileHashService } from '../../../app/services/scanner/FileHashService';
 import { Filesystem, Directory } from '@capacitor/filesystem';
 import { Capacitor } from '@capacitor/core';
+import {
+  getRemovedBookIds,
+  rememberRemovedBook,
+} from '../../../app/services/scanner/removedBooks';
 import type { BookRecord, ScanDirectory, ScannerSettings } from '../../../app/types';
 
 describe('AutoScanService', () => {
@@ -21,6 +25,7 @@ describe('AutoScanService', () => {
   let mockSqliteService: {
     init: ReturnType<typeof vi.fn>;
     updateFilePathAndSize: ReturnType<typeof vi.fn>;
+    isNativePlatform: ReturnType<typeof vi.fn>;
     upsertBook: ReturnType<typeof vi.fn>;
   };
   let mockBookRepo: {
@@ -57,6 +62,7 @@ describe('AutoScanService', () => {
     mockSqliteService = {
       init: vi.fn().mockResolvedValue(undefined),
       updateFilePathAndSize: vi.fn().mockResolvedValue(undefined),
+      isNativePlatform: vi.fn().mockReturnValue(true),
       upsertBook: vi.fn().mockResolvedValue(undefined),
     };
 
@@ -191,7 +197,7 @@ describe('AutoScanService', () => {
       } as any);
 
       vi.spyOn(Filesystem, 'readFile').mockResolvedValue({
-        data: 'mock-binary-book-content-odyssey',
+        data: btoa('odyssey'),
       });
 
       const summary = await service.scanAllActiveDirectories();
@@ -212,7 +218,7 @@ describe('AutoScanService', () => {
       expect(mockCoverQueue.enqueue).toHaveBeenCalledWith(
         insertedBook.id,
         'epub',
-        'mock-binary-book-content-odyssey',
+        new TextEncoder().encode('odyssey'),
       );
     });
 
@@ -287,6 +293,78 @@ describe('AutoScanService', () => {
       expect(readdirSpy).toHaveBeenCalled();
     });
 
+    describe('known books', () => {
+      const knownBook = (overrides: Partial<BookRecord> = {}): BookRecord => ({
+        id: 'known-1',
+        title: 'Novel',
+        author: null,
+        format: 'fb2',
+        file_path: '/storage/emulated/0/Books/novel.fb2',
+        cover_path: null,
+        locator: 'fb2-p-7',
+        progress_percentage: 30,
+        total_items: 0,
+        last_read_at: 1000,
+        updated_at: 1000,
+        file_size: 500,
+        ...overrides,
+      });
+      const scannedNovel = (path: string, size: number) => ({
+        name: 'novel.fb2',
+        path,
+        size,
+        format: 'fb2' as const,
+      });
+      const scan = async (
+        file: ReturnType<typeof scannedNovel>,
+        skipRemoved: boolean = false,
+      ) => {
+        vi.spyOn(service as any, 'crawlDirectory').mockResolvedValue([file]);
+        return await service.scanAllActiveDirectories(undefined, skipRemoved);
+      };
+
+      it('stays with its file when the same file exists in another folder', async () => {
+        mockBookRepo.getBooks.mockResolvedValue([knownBook()]);
+        const summary = await scan(scannedNovel('/storage/emulated/0/Download/novel.fb2', 500));
+        expect(summary.skippedBooksCount).toBe(1);
+        expect(mockSqliteService.updateFilePathAndSize).not.toHaveBeenCalled();
+      });
+
+      it('moves to the found file when its own file is gone', async () => {
+        mockBookRepo.getBooks.mockResolvedValue([knownBook()]);
+        vi.spyOn(Filesystem, 'stat').mockRejectedValueOnce(new Error('File does not exist'));
+        const summary = await scan(scannedNovel('/storage/emulated/0/Download/novel.fb2', 500));
+        expect(summary.updatedBooksCount).toBe(1);
+        expect(mockSqliteService.updateFilePathAndSize).toHaveBeenCalledWith(
+          'known-1',
+          '/storage/emulated/0/Download/novel.fb2',
+          500,
+        );
+      });
+
+      it('updates the size of a changed file instead of adding a second book', async () => {
+        mockBookRepo.getBooks.mockResolvedValue([knownBook()]);
+        const summary = await scan(scannedNovel('/storage/emulated/0/Books/novel.fb2', 900));
+        expect(summary.updatedBooksCount).toBe(1);
+        expect(summary.newBooksCount).toBe(0);
+        expect(mockSqliteService.upsertBook).not.toHaveBeenCalled();
+      });
+
+      it('does not bring back a removed book until the user scans the folders', async () => {
+        localStorage.clear();
+        await rememberRemovedBook(knownBook());
+        const file = scannedNovel('/storage/emulated/0/Books/novel.fb2', 500);
+
+        expect((await scan(file, true)).newBooksCount).toBe(0);
+        expect((await scan(file)).newBooksCount).toBe(1);
+        // Added again by the user, so automatic scans treat it as any other book.
+        expect(getRemovedBookIds().size).toBe(1);
+        expect((await scan(file, true)).newBooksCount).toBe(1);
+        await service.waitForPendingCovers();
+        localStorage.clear();
+      });
+    });
+
     it('should define DEFAULT_DOWNLOAD_DIR as /storage/emulated/0/Download', () => {
       expect(DEFAULT_DOWNLOAD_DIR).toBe('/storage/emulated/0/Download');
     });
@@ -302,7 +380,9 @@ describe('AutoScanService', () => {
       await service.scanAllActiveDirectories();
 
       expect(scanInternalSpy).toHaveBeenCalledTimes(1);
-      expect(scanInternalSpy).toHaveBeenCalledWith(DEFAULT_DOWNLOAD_DIR, true, undefined, 0);
+      expect(scanInternalSpy).toHaveBeenCalledWith(DEFAULT_DOWNLOAD_DIR, true, undefined, 0,
+        false,
+      );
     });
 
     it('should not duplicate DEFAULT_DOWNLOAD_DIR on native platform when already configured', async () => {
@@ -330,6 +410,7 @@ describe('AutoScanService', () => {
         true,
         undefined,
         0,
+        false,
       );
     });
 
@@ -585,6 +666,68 @@ describe('AutoScanService', () => {
         path: 'books/112233445566_FallbackBook.pdf',
         directory: Directory.Data,
       });
+    });
+
+    const sandboxedBook = (overrides: Partial<BookRecord> = {}): BookRecord => ({
+      id: 'copy-1',
+      title: 'Report',
+      author: null,
+      format: 'pdf',
+      file_path: 'books/abc12345678_Report.pdf',
+      cover_path: null,
+      locator: '1',
+      progress_percentage: 0,
+      total_items: 0,
+      last_read_at: 1000,
+      updated_at: 1000,
+      file_size: 5000,
+      ...overrides,
+    });
+
+    it('keeps the copy when the file with the same name has another size', async () => {
+      mockBookRepo.getBooks.mockResolvedValue([sandboxedBook()]);
+      const deleteFileSpy = vi.spyOn(Filesystem, 'deleteFile');
+
+      const reclaimedCount = await service.cleanupDuplicatedSandboxBooks([
+        { name: 'Report.pdf', path: '/storage/emulated/0/Download/Report.pdf', size: 77, format: 'pdf' },
+      ]);
+
+      expect(reclaimedCount).toBe(0);
+      expect(mockSqliteService.updateFilePathAndSize).not.toHaveBeenCalled();
+      expect(deleteFileSpy).not.toHaveBeenCalled();
+    });
+
+    it('keeps a new file whose book is not saved yet', async () => {
+      vi.spyOn(Filesystem, 'readdir').mockResolvedValue({
+        files: [{ name: 'abc12345678_New.epub', type: 'file', mtime: Date.now() - 1000 }],
+      } as any);
+      const deleteFileSpy = vi.spyOn(Filesystem, 'deleteFile');
+
+      await service.cleanupDuplicatedSandboxBooks([]);
+
+      expect(deleteFileSpy).not.toHaveBeenCalled();
+    });
+
+    it('deletes nothing when the native database is not open', async () => {
+      vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
+      mockSqliteService.isNativePlatform.mockReturnValue(false);
+      vi.spyOn(Filesystem, 'readdir').mockResolvedValue({
+        files: [{ name: 'abc12345678_Old.epub', type: 'file', mtime: 1 }],
+      } as any);
+      const deleteFileSpy = vi.spyOn(Filesystem, 'deleteFile');
+
+      await service.cleanupDuplicatedSandboxBooks([]);
+
+      expect(deleteFileSpy).not.toHaveBeenCalled();
+      vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(false);
+    });
+
+    it('runs once when started from several places', async () => {
+      await Promise.all([
+        service.cleanupDuplicatedSandboxBooks([]),
+        service.cleanupDuplicatedSandboxBooks([]),
+      ]);
+      expect(mockSqliteService.init).toHaveBeenCalledTimes(1);
     });
 
     it('should delete orphaned files in Directory.Data/books not referenced by any book', async () => {

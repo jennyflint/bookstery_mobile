@@ -7,7 +7,6 @@ import {
   onUnmounted,
   onBeforeUnmount,
   onDeactivated,
-  nextTick,
 } from 'vue';
 import { useRoute, useRouter, onBeforeRouteLeave } from 'vue-router';
 import { App } from '@capacitor/app';
@@ -16,7 +15,7 @@ import { useLibraryStore } from '../../stores/libraryStore';
 import { useReaderStore } from '../../stores/readerStore';
 import { useHighlightStore } from '../../stores/highlightStore';
 import { useReader } from '../../composables/useReader';
-import { useBookSync } from '../../composables/useBookSync';
+import { useReadingProgress } from '../../composables/useReadingProgress';
 import { useAppLifecycle } from '../../composables/useAppLifecycle';
 import { useTextSelection } from '../../composables/useTextSelection';
 import { loadBookBytesNative, readBookViaFilesystem } from '../../services/BookFileLoader';
@@ -24,7 +23,12 @@ import { TranslationService } from '../../services/translation/TranslationServic
 import { useTranslationStore } from '../../stores/translationStore';
 import { SyncQueueService } from '../../services/sync/SyncQueueService';
 import { GoogleAuthService } from '../../services/auth/GoogleAuthService';
-import type { EnginePageTapDetail, EngineSelectionDetail, TranslationResult } from '../../types';
+import type {
+  BookRecord,
+  EnginePageTapDetail,
+  EngineSelectionDetail,
+  TranslationResult,
+} from '../../types';
 import ReaderViewport from '../../components/reader/ReaderViewport.vue';
 import ReaderOverlayControls from '../../components/reader/ReaderOverlayControls.vue';
 import ThemeSettingsSheet from '../../components/reader/ThemeSettingsSheet.vue';
@@ -33,6 +37,7 @@ import TranslationBottomSheet from '../../components/translation/TranslationBott
 import HighlightNoteModal from '../../components/reader/HighlightNoteModal.vue';
 import BookNotesDrawer from '../../components/reader/BookNotesDrawer.vue';
 import QuoteCardModal from '../../components/export/QuoteCardModal.vue';
+import ChatBookJobList from '../../components/library/ChatBookJobList.vue';
 import NotesExportModal from '../../components/export/NotesExportModal.vue';
 import AiAssistantSheet from '../../components/ai/AiAssistantSheet.vue';
 import AiSettingsModal from '../../components/ai/AiSettingsModal.vue';
@@ -70,7 +75,7 @@ const {
   closeBook,
   activeEngine,
 } = useReader();
-const { queueProgress } = useBookSync();
+const { trackProgress, flushProgress } = useReadingProgress();
 const { enableKeepAwake, disableKeepAwake } = useAppLifecycle();
 const {
   clearSelection,
@@ -99,11 +104,7 @@ watch(
 
 watch(
   () => highlightStore.highlights,
-  (newHighlights) => {
-    activeEngine.value?.setHighlights?.(newHighlights, (hl) => {
-      highlightStore.selectedHighlight = hl;
-    });
-  },
+  () => showHighlightsInBook(),
   { deep: true },
 );
 
@@ -151,6 +152,10 @@ registerBackHandler(async () => {
 
 const bookId = route.params.id as string;
 
+let isUnmounted = false;
+/** The book was closed, perhaps while it was still loading. */
+const isReaderClosed = (): boolean => isUnmounted || isNavigating.value;
+
 if (typeof onBeforeRouteLeave === 'function') {
   onBeforeRouteLeave((_to, _from, next) => {
     readerStore.clearTextSelection();
@@ -159,6 +164,7 @@ if (typeof onBeforeRouteLeave === 'function') {
 }
 
 onBeforeUnmount(() => {
+  isUnmounted = true;
   readerStore.clearTextSelection();
 });
 
@@ -192,10 +198,56 @@ watch(
   },
 );
 
+/** Longest wait for a newer reading position from another device. */
+const REMOTE_PROGRESS_TIMEOUT_MS = 2_500;
+
+const readBookFile = async (book: BookRecord): Promise<Uint8Array | ArrayBuffer | string | null> => {
+  try {
+    return (
+      (await loadBookBytesNative(book.file_path)) ?? (await readBookViaFilesystem(book.file_path))
+    );
+  } catch (readErr) {
+    console.error('[Reader] Failed to read book file:', readErr);
+    return null;
+  }
+};
+
+/** Moves the book to its position on another device when that one is newer. */
+const applyRemoteProgress = async (book: BookRecord): Promise<void> => {
+  const syncQueue = SyncQueueService.getInstance();
+  if (!GoogleAuthService.getInstance().isAuthenticated() || !syncQueue.getIsOnline()) return;
+  try {
+    const remote = await Promise.race([
+      syncQueue.pullSingleBookProgress(book.id),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), REMOTE_PROGRESS_TIMEOUT_MS)),
+    ]);
+    if (
+      remote &&
+      (remote.updatedAt > book.updated_at ||
+        (book.progress_percentage === 0 && remote.progressPercentage > book.progress_percentage))
+    ) {
+      book.locator = remote.locator;
+      book.progress_percentage = remote.progressPercentage;
+      book.updated_at = remote.updatedAt;
+    }
+  } catch {
+    // The local position is good enough.
+  }
+};
+
+const showHighlightsInBook = (): void => {
+  activeEngine.value?.setHighlights?.(highlightStore.highlights, (hl) => {
+    highlightStore.selectedHighlight = hl;
+  });
+};
+
 onMounted(async () => {
-  await settingsStore.enterReader();
-  await libraryStore.loadBooks();
-  const book = libraryStore.books.find((b) => b.id === bookId);
+  const entering = settingsStore.enterReader();
+  let book = libraryStore.books.find((b) => b.id === bookId);
+  if (!book) {
+    await libraryStore.loadBooks();
+    book = libraryStore.books.find((b) => b.id === bookId);
+  }
 
   if (!book) {
     router.replace('/');
@@ -203,75 +255,53 @@ onMounted(async () => {
   }
 
   highlightStore.setBookContext(book.id, book.title, book.author, book.format);
-  await highlightStore.loadHighlights(book.id);
   aiStore.checkInactivityCatchUp(book.last_read_at);
 
-  await nextTick();
+  const [fileData] = await Promise.all([
+    readBookFile(book),
+    applyRemoteProgress(book),
+    highlightStore.loadHighlights(book.id),
+    entering,
+  ]);
+  const container = viewportRef.value?.containerRef;
+  if (isReaderClosed() || !container) return;
 
-  if (viewportRef.value?.containerRef) {
-    let rawData: Uint8Array | ArrayBuffer | string;
-    try {
-      rawData =
-        (await loadBookBytesNative(book.file_path)) ??
-        (await readBookViaFilesystem(book.file_path));
-    } catch (readErr) {
-      // Never open a placeholder document: its position events would overwrite the real
-      // reading progress (locally and on Drive). Show an error instead.
-      console.error('[Reader] Failed to read book file:', readErr);
-      loadErrorTitle.value = book.title;
+  if (fileData === null) {
+    // Never open a placeholder document: its position events would overwrite the real
+    // reading progress (locally and on Drive). Show an error instead.
+    loadErrorTitle.value = book.title;
+    return;
+  }
+
+  try {
+    await openBook(container, book, fileData);
+    if (isReaderClosed()) {
+      closeBook();
       return;
     }
+    void libraryStore.markOpened(book.id);
+    showHighlightsInBook();
 
-    const authService = GoogleAuthService.getInstance();
-    const syncQueue = SyncQueueService.getInstance();
-    if (authService.isAuthenticated() && syncQueue.getIsOnline()) {
-      try {
-        const pullPromise = syncQueue.pullSingleBookProgress(book.id);
-        const timeoutPromise = new Promise<null>((resolve) =>
-          setTimeout(() => resolve(null), 2500),
-        );
-        const remote = await Promise.race([pullPromise, timeoutPromise]);
-        if (
-          remote &&
-          (remote.updatedAt > book.updated_at ||
-            (book.progress_percentage === 0 && remote.progressPercentage > book.progress_percentage))
-        ) {
-          book.locator = remote.locator;
-          book.progress_percentage = remote.progressPercentage;
-          book.updated_at = remote.updatedAt;
-        }
-      } catch {
-        // Fallback safely if remote pull times out or fails
-      }
-    }
-
-    try {
-      await openBook(viewportRef.value.containerRef, book, rawData);
-      activeEngine.value?.setHighlights?.(highlightStore.highlights, (hl) => {
-        highlightStore.selectedHighlight = hl;
+    const engine = activeEngine.value;
+    if (engine) {
+      // Callbacks are invoked lazily by the engine, so assigning them after `openBook`
+      // still covers the first rendered chapter.
+      engine.onCenterTap = () => {
+        handleCenterTap();
+      };
+      engine.onPageTap = (detail: EnginePageTapDetail) => {
+        handleEnginePageTap(detail);
+      };
+      engine.onSelectionChange = (detail: EngineSelectionDetail) => {
+        applyEngineSelection(detail);
+      };
+      registerSelectionClearer(() => {
+        activeEngine.value?.clearSelection?.();
       });
-
-      const engine = activeEngine.value;
-      if (engine) {
-        // Callbacks are invoked lazily by the engine, so assigning them after `openBook`
-        // still covers the first rendered chapter.
-        engine.onCenterTap = () => {
-          handleCenterTap();
-        };
-        engine.onPageTap = (detail: EnginePageTapDetail) => {
-          handleEnginePageTap(detail);
-        };
-        engine.onSelectionChange = (detail: EngineSelectionDetail) => {
-          applyEngineSelection(detail);
-        };
-        registerSelectionClearer(() => {
-          activeEngine.value?.clearSelection?.();
-        });
-      }
-    } catch (openErr) {
-      console.error('[Reader] Failed to open book:', openErr);
-      loadErrorTitle.value = book.title;
     }
+  } catch (openErr) {
+    console.error('[Reader] Failed to open book:', openErr);
+    if (!isReaderClosed()) loadErrorTitle.value = book.title;
   }
 });
 
@@ -306,26 +336,17 @@ const handleCloseReader = async (): Promise<void> => {
     await settingsStore.leaveReader(isTtsPlaying);
 
     // 1. Save reading progress to store, SQLite, and sync queue before navigating
-    if (activeEngine.value && readerStore.currentBook) {
+    // (while a book is still opening, its engine reports the first page instead of the saved one).
+    if (activeEngine.value && readerStore.currentBook && !readerStore.isRendering) {
       try {
         const location = activeEngine.value.getCurrentLocation();
-        if (location) {
-          readerStore.updateLocation(location);
-          await libraryStore.updateProgress(
-            readerStore.currentBook.id,
-            location.locator,
-            location.progressPercentage,
-          );
-          await queueProgress(
-            readerStore.currentBook.id,
-            location.locator,
-            location.progressPercentage,
-          );
-        }
+        readerStore.updateLocation(location);
+        trackProgress(readerStore.currentBook.id, location);
       } catch (saveErr) {
-        console.warn('[Reader] Failed to persist progress before exit:', saveErr);
+        console.warn('[Reader] Failed to read the position before exit:', saveErr);
       }
     }
+    await flushProgress();
 
     // 2. Resource cleanup
     readerStore.clearReflowCache();
@@ -488,38 +509,52 @@ const handleCloseTranslation = () => {
   activeTranslationSentence.value = null;
 };
 
-const startTtsForCurrentPage = async (startIndex: number = 0): Promise<void> => {
-  if (!activeEngine.value) return;
+/** Time for a turned page to settle before its text is read. */
+const TTS_PAGE_SETTLE_MS = 150;
+/** Pages without text (pictures) that reading aloud skips before it gives up. */
+const MAX_SILENT_PAGES = 10;
 
-  const rawText = await activeEngine.value.getCurrentPageText?.();
-  if (!rawText || !rawText.trim()) {
-    await ttsStore.stop();
-    return;
-  }
+const waitForPageToSettle = (): Promise<void> =>
+  new Promise((resolve) => setTimeout(resolve, TTS_PAGE_SETTLE_MS));
 
-  await ttsStore.startPageTts(rawText, startIndex, {
+/** Reads the current page aloud; false when it has no text. */
+const readPageAloud = async (): Promise<boolean> => {
+  const rawText = await activeEngine.value?.getCurrentPageText?.();
+  if (!rawText?.trim()) return false;
+
+  await ttsStore.startPageTts(rawText, 0, {
     onSentenceChange: (sentence) => {
       activeEngine.value?.highlightTtsSentence?.(sentence.text, sentence.index);
     },
-    onPageFinished: async () => {
-      const loc = activeEngine.value?.getCurrentLocation();
-      const currentPage = loc?.currentPage || 1;
-      const totalPages = loc?.totalPages || 1;
-
-      if (currentPage < totalPages) {
-        await nextPage();
-        await nextTick();
-        setTimeout(async () => {
-          if (ttsStore.isPlaying) {
-            await startTtsForCurrentPage(0);
-          }
-        }, 150);
-      } else {
-        await ttsStore.stop();
-        activeEngine.value?.clearTtsHighlight?.();
-      }
-    },
+    onPageFinished: continueTtsOnNextPage,
   });
+  return true;
+};
+
+const startTtsForCurrentPage = async (): Promise<void> => {
+  if (!(await readPageAloud())) {
+    await ttsStore.stop();
+  }
+};
+
+/** Turns the page for reading aloud; false at the end of the book. */
+const turnPageForTts = async (): Promise<boolean> => {
+  const engine = activeEngine.value;
+  if (!engine || engine.readsToBookEnd) return false;
+  const { locator } = engine.getCurrentLocation();
+  await nextPage();
+  await waitForPageToSettle();
+  return activeEngine.value === engine && engine.getCurrentLocation().locator !== locator;
+};
+
+const continueTtsOnNextPage = async (): Promise<void> => {
+  for (let i = 0; i < MAX_SILENT_PAGES && ttsStore.isPlaying; i++) {
+    if (!(await turnPageForTts())) break;
+    // Paused or stopped while the page was turning.
+    if (!ttsStore.isPlaying || (await readPageAloud())) return;
+  }
+  await ttsStore.stop();
+  activeEngine.value?.clearTtsHighlight?.();
 };
 
 const handleToggleTts = async (): Promise<void> => {
@@ -530,8 +565,18 @@ const handleToggleTts = async (): Promise<void> => {
       await ttsStore.resume();
     }
   } else {
-    await startTtsForCurrentPage(0);
+    await startTtsForCurrentPage();
   }
+};
+
+/** Turns the page; reading aloud goes on from the new one. */
+const turnPageManually = async (turn: () => Promise<void>): Promise<void> => {
+  const wasPlaying = ttsStore.isPlaying;
+  activeEngine.value?.clearTtsHighlight?.();
+  await turn();
+  if (!wasPlaying) return;
+  await waitForPageToSettle();
+  if (ttsStore.isPlaying) await startTtsForCurrentPage();
 };
 
 const handleNextPage = async (): Promise<void> => {
@@ -548,15 +593,7 @@ const handleNextPage = async (): Promise<void> => {
     }
   }
 
-  const wasPlaying = ttsStore.isPlaying;
-  activeEngine.value?.clearTtsHighlight?.();
-  await nextPage();
-  if (wasPlaying) {
-    await nextTick();
-    setTimeout(() => {
-      startTtsForCurrentPage(0);
-    }, 150);
-  }
+  await turnPageManually(nextPage);
 };
 
 const handlePrevPage = async (): Promise<void> => {
@@ -573,15 +610,7 @@ const handlePrevPage = async (): Promise<void> => {
     }
   }
 
-  const wasPlaying = ttsStore.isPlaying;
-  activeEngine.value?.clearTtsHighlight?.();
-  await prevPage();
-  if (wasPlaying) {
-    await nextTick();
-    setTimeout(() => {
-      startTtsForCurrentPage(0);
-    }, 150);
-  }
+  await turnPageManually(prevPage);
 };
 
 const isAnyModalOpen = computed<boolean>(() => {
@@ -611,15 +640,7 @@ useVolumePageTurn({
 });
 
 const handleNavigatePage = async (page: number): Promise<void> => {
-  const wasPlaying = ttsStore.isPlaying;
-  activeEngine.value?.clearTtsHighlight?.();
-  await goToPage(page);
-  if (wasPlaying) {
-    await nextTick();
-    setTimeout(() => {
-      startTtsForCurrentPage(0);
-    }, 150);
-  }
+  await turnPageManually(() => goToPage(page));
 };
 
 const activePageText = ref<string>('');
@@ -676,6 +697,11 @@ defineExpose({
     />
 
     <TtsPlayerBar />
+
+    <ChatBookJobList
+      finished-only
+      class="fixed left-4 right-4 top-[calc(6rem+env(safe-area-inset-top,0px))] z-40 mx-auto max-w-lg"
+    />
 
     <div
       v-if="loadErrorTitle !== null"

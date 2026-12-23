@@ -20,7 +20,7 @@ const resolvedSubtitle = computed((): string => props.subtitle ?? t('library.tit
 <template>
   <div class="flex items-center gap-3 select-none">
     <img
-      src="/logo.png"
+      src="/img/logo-192.webp"
       :alt="resolvedTitle"
       class="w-9 h-9 object-contain drop-shadow-xs"
     >

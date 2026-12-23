@@ -318,7 +318,7 @@ const handleResetAllToDefault = () => {
           >
             <div class="logo flex items-center gap-2.5">
               <img
-                src="/logo.png"
+                src="/img/logo-192.webp"
                 alt="Bookstery"
                 class="h-7 w-7 select-none object-contain"
               />

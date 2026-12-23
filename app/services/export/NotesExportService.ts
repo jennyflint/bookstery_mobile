@@ -1,11 +1,19 @@
-import { Directory, Filesystem } from '@capacitor/filesystem';
 import { BookRepository } from '../database/BookRepository';
 import { HighlightRepository } from '../database/HighlightRepository';
+import { saveExportedFile, shareExportedFile, toExportFileName } from './ExportFileService';
 import type {
   BookRecord,
+  ExportedDocumentPayload,
   ExportFormat,
   HighlightRecord,
 } from '../../types';
+
+const MIME_TYPES: Record<ExportFormat, string> = {
+  md: 'text/markdown;charset=utf-8',
+  html: 'text/html;charset=utf-8',
+  txt: 'text/plain;charset=utf-8',
+  json: 'application/json;charset=utf-8',
+};
 
 function formatLocatorLabel(locator: string, format: string): string {
   if (format === 'pdf' || format === 'djvu') {
@@ -332,98 +340,35 @@ export class NotesExportService {
     return this.generateExportContent(book, highlights, format);
   }
 
-  async saveExportFileToCache(
+  async saveExportedNotes(bookId: string, format: ExportFormat): Promise<void> {
+    const { file } = await this.createExportFile(bookId, format);
+    await saveExportedFile(file);
+  }
+
+  /** Returns false when the user closed the share dialog. */
+  async shareExportedNotes(bookId: string, format: ExportFormat): Promise<boolean> {
+    const { book, file } = await this.createExportFile(bookId, format);
+    return shareExportedFile(file, {
+      title: `${book.title} - Notes`,
+      text: `Highlights and notes from ${book.title}`,
+    });
+  }
+
+  private async createExportFile(
     bookId: string,
     format: ExportFormat,
-  ): Promise<{ path: string; uri: string; fileName: string; content: string }> {
+  ): Promise<{ book: BookRecord; file: ExportedDocumentPayload }> {
     const book = await this.bookRepository.getBookById(bookId);
     if (!book) {
       throw new Error('Book not found');
     }
-
-    const content = await this.exportBookNotes(bookId, format);
-    const sanitizedTitle = book.title
-      .toLowerCase()
-      .replace(/[^a-z0-9_-]/g, '_')
-      .replace(/_+/g, '_')
-      .slice(0, 40);
-
-    const fileName = `${sanitizedTitle}_notes.${format}`;
-    const filePath = `exports/${fileName}`;
-
-    let fileUri = '';
-    try {
-      const writeResult = await Filesystem.writeFile({
-        path: filePath,
-        data: content,
-        directory: Directory.Cache,
-      });
-      fileUri = writeResult.uri;
-    } catch {
-      fileUri = filePath;
-    }
-
     return {
-      path: filePath,
-      uri: fileUri,
-      fileName,
-      content,
+      book,
+      file: {
+        fileName: `${toExportFileName(book.title, 40)}_notes.${format}`,
+        mimeType: MIME_TYPES[format],
+        content: await this.exportBookNotes(bookId, format),
+      },
     };
-  }
-
-  async shareExportedNotes(bookId: string, format: ExportFormat): Promise<void> {
-    const book = await this.bookRepository.getBookById(bookId);
-    if (!book) {
-      throw new Error('Book not found');
-    }
-
-    const { uri, fileName, content } = await this.saveExportFileToCache(bookId, format);
-    const shareTitle = `${book.title} - Notes`;
-
-    try {
-      const shareModule = await import('@capacitor/share').catch(() => null);
-      if (shareModule && shareModule.Share) {
-        await shareModule.Share.share({
-          title: shareTitle,
-          text: `Highlights and notes from ${book.title}`,
-          url: uri,
-          dialogTitle: shareTitle,
-        });
-        return;
-      }
-    } catch {}
-
-    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
-      try {
-        await navigator.share({
-          title: shareTitle,
-          text: content,
-        });
-        return;
-      } catch {}
-    }
-
-    this.triggerBrowserDownload(fileName, content, format);
-  }
-
-  triggerBrowserDownload(fileName: string, content: string, format: ExportFormat): void {
-    if (typeof window === 'undefined') return;
-
-    const mimeTypes: Record<ExportFormat, string> = {
-      md: 'text/markdown;charset=utf-8',
-      html: 'text/html;charset=utf-8',
-      txt: 'text/plain;charset=utf-8',
-      json: 'application/json;charset=utf-8',
-    };
-
-    const blob = new Blob([content], { type: mimeTypes[format] || 'text/plain' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = fileName;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
   }
 }

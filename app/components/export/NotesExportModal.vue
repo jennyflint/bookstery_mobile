@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue';
 import { useHighlightStore } from '../../stores/highlightStore';
+import { useStatusMessage } from '../../composables/useStatusMessage';
 import { NotesExportService } from '../../services/export/NotesExportService';
 import type { ExportFormat } from '../../types';
 
@@ -10,49 +11,38 @@ const exportService = NotesExportService.getInstance();
 
 const selectedFormat = ref<ExportFormat>('md');
 const isExporting = ref(false);
-const statusMessage = ref<string | null>(null);
+const { statusMessage, isStatusError, showStatus, clearStatus } = useStatusMessage();
 
 const formats: ExportFormat[] = ['md', 'html', 'txt', 'json'];
 
-const handleShareExport = async () => {
-  if (!highlightStore.currentBookId) return;
+const runExport = async (action: (bookId: string) => Promise<void>) => {
+  const bookId = highlightStore.currentBookId;
+  if (!bookId) return;
   isExporting.value = true;
-  statusMessage.value = null;
+  clearStatus();
 
   try {
-    await exportService.shareExportedNotes(highlightStore.currentBookId, selectedFormat.value);
-    statusMessage.value = t('export.exportedSuccess');
-    setTimeout(() => {
-      statusMessage.value = null;
-    }, 2500);
+    await action(bookId);
   } catch (err) {
-    console.error('Failed to share exported notes:', err);
+    console.error('Failed to export notes:', err);
+    showStatus(t('export.failed'), true);
   } finally {
     isExporting.value = false;
   }
 };
 
-const handleDownloadExport = async () => {
-  if (!highlightStore.currentBookId) return;
-  isExporting.value = true;
-  statusMessage.value = null;
+const handleShareExport = () =>
+  runExport(async (bookId) => {
+    if (await exportService.shareExportedNotes(bookId, selectedFormat.value)) {
+      showStatus(t('export.exportedSuccess'));
+    }
+  });
 
-  try {
-    const { fileName, content } = await exportService.saveExportFileToCache(
-      highlightStore.currentBookId,
-      selectedFormat.value,
-    );
-    exportService.triggerBrowserDownload(fileName, content, selectedFormat.value);
-    statusMessage.value = t('export.exportedSuccess');
-    setTimeout(() => {
-      statusMessage.value = null;
-    }, 2500);
-  } catch (err) {
-    console.error('Failed to download exported notes:', err);
-  } finally {
-    isExporting.value = false;
-  }
-};
+const handleDownloadExport = () =>
+  runExport(async (bookId) => {
+    await exportService.saveExportedNotes(bookId, selectedFormat.value);
+    showStatus(t('export.savedToDownloads'));
+  });
 
 const handleClose = () => {
   highlightStore.closeExportModal();
@@ -125,7 +115,9 @@ const handleClose = () => {
 
       <div
         v-if="statusMessage"
-        class="py-2.5 px-3 bg-emerald-50 border border-emerald-200 rounded-xl text-center text-xs font-semibold text-emerald-700 animate-in fade-in"
+        data-testid="export-status"
+        class="py-2.5 px-3 border rounded-xl text-center text-xs font-semibold animate-in fade-in"
+        :class="isStatusError ? 'bg-red-50 border-red-200 text-red-700' : 'bg-emerald-50 border-emerald-200 text-emerald-700'"
       >
         {{ statusMessage }}
       </div>

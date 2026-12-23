@@ -37,7 +37,7 @@ const handleClick = (): void => {
   emit('select', props.book);
 };
 
-const DEFAULT_COVER = '/img/covers/default.webp';
+const DEFAULT_COVER = '/img/covers/default-480.webp';
 const failedSources = ref<Set<string>>(new Set());
 
 const coverSrc = computed(() => {
@@ -87,8 +87,8 @@ const formatBadgeClass = (format: string) => {
     data-testid="book-card"
     class="group relative flex cursor-pointer select-none flex-col transition-transform duration-150 active:scale-[0.97]"
     @click="handleClick"
-    @touchstart="onTouchStart"
-    @touchmove="onTouchMove"
+    @touchstart.passive="onTouchStart"
+    @touchmove.passive="onTouchMove"
     @touchend="onTouchEnd"
     @touchcancel="onTouchCancel"
     @pointerdown="onPointerDown"
@@ -113,6 +113,8 @@ const formatBadgeClass = (format: string) => {
           :src="coverSrc"
           :alt="props.book.title"
           class="h-full w-full object-cover"
+          loading="lazy"
+          decoding="async"
           draggable="false"
           @error="handleImageError"
         />

@@ -51,4 +51,15 @@ export interface BooksteryGoogleAuthPlugin {
   signIn(): Promise<BooksteryGoogleAuthResponse>;
   refresh(): Promise<BooksteryGoogleAuthRefreshResponse>;
   signOut(): Promise<void>;
+  /** Google ID token for the backend login, issued for `serverClientId` (the Web Client ID). */
+  getIdToken(options: {
+    serverClientId: string;
+    /** When false, only a silent sign-in is tried. Defaults to true. */
+    interactive?: boolean;
+  }): Promise<BooksteryGoogleIdTokenResponse>;
+}
+
+export interface BooksteryGoogleIdTokenResponse {
+  idToken: string;
+  email: string;
 }

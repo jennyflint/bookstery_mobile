@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
+import JSZip from 'jszip';
 import { Fb2Engine } from '~/services/engines/Fb2Engine';
 
 describe('Fb2Engine', () => {
@@ -92,6 +93,96 @@ describe('Fb2Engine', () => {
       await engine.goTo('fb2-p-6');
       expect(engine.getVisibleText()).toContain('Second end');
       expect(engine.getVisibleText()).not.toContain('First');
+    });
+  });
+
+  describe('book content', () => {
+    const wrap = (body: string) => `<?xml version="1.0" encoding="utf-8"?>
+<FictionBook xmlns:l="http://www.w3.org/1999/xlink" xmlns:xlink="http://www.w3.org/1999/xlink"><body>${body}</body>
+<binary id="pic.png" content-type="image/png">iVBORw0KGgo=</binary></FictionBook>`;
+
+    it('shows the text of nested sections once and keeps old positions working', async () => {
+      await engine.init(
+        container,
+        wrap(`<section><title><p>Part</p></title>
+          <section><title><p>One</p></title><p>Alpha</p></section>
+          <section><title><p>Two</p></title><p>Beta</p></section>
+        </section>`),
+      );
+
+      const texts = Array.from(container.querySelectorAll('p')).map((p) => p.textContent);
+      expect(texts).toEqual(['Alpha', 'Beta']);
+
+      // Older versions showed the part (0, 1) and then every chapter again (2, 3).
+      await engine.goTo('fb2-p-3');
+      expect(engine.getCurrentLocation()).toMatchObject({ locator: 'fb2-p-1', chapterTitle: 'Two' });
+      await engine.goTo('fb2-p-2');
+      expect(engine.getCurrentLocation().chapterTitle).toBe('One');
+
+      engine.setHighlights([
+        {
+          id: 'old',
+          book_id: 'b',
+          format: 'fb2',
+          locator: 'fb2-p-3',
+          blockId: 'fb2-p-3',
+          selected_text: 'Beta',
+          color: 'green',
+          note: null,
+          created_at: 1,
+          updated_at: 1,
+        },
+      ]);
+      expect(container.querySelector('#fb2-p-1 mark')?.textContent).toBe('Beta');
+    });
+
+    it('shows verses, their author, tables and images', async () => {
+      await engine.init(
+        container,
+        wrap(`<section>
+          <epigraph><p>Motto</p><text-author>Sage</text-author></epigraph>
+          <image xlink:href="#pic.png"/>
+          <poem><stanza><v>Line one</v><v>Line two</v></stanza><text-author>Poet</text-author></poem>
+          <table><tr><th>Name</th><td>Value</td></tr></table>
+          <p>Text <image l:href="#pic.png"/></p>
+        </section>`),
+      );
+
+      const text = container.textContent ?? '';
+      for (const part of ['Motto', 'Sage', 'Line one', 'Line two', 'Poet', 'Name', 'Value']) {
+        expect(text).toContain(part);
+      }
+      expect(container.querySelectorAll('img')).toHaveLength(2);
+      const ids = Array.from(container.querySelectorAll('.fb2-paragraph')).map((p) => p.id);
+      expect(new Set(ids).size).toBe(ids.length);
+    });
+
+    it('decodes a zipped book with the encoding from its header', async () => {
+      const zip = new JSZip();
+      const [before, after] = wrap('<section><p>#</p></section>')
+        .replace('utf-8', 'windows-1251')
+        .split('#');
+      const encoder = new TextEncoder();
+      // "Привіт" in windows-1251
+      const word = [0xcf, 0xf0, 0xe8, 0xe2, 0xb3, 0xf2];
+      zip.file(
+        'book.fb2',
+        new Uint8Array([...encoder.encode(before), ...word, ...encoder.encode(after)]),
+      );
+      await engine.init(container, await zip.generateAsync({ type: 'uint8array' }));
+      expect(container.querySelector('p')?.textContent).toBe('Привіт');
+    });
+
+    it('reads aloud from the current position and follows repeated phrases', async () => {
+      await engine.init(
+        container,
+        wrap('<section><p>Yes.</p><p>Middle.</p><p>Yes.</p><p>End.</p></section>'),
+      );
+      await engine.goTo('fb2-p-1');
+      expect(engine.getCurrentPageText()).toBe('Middle.\nYes.\nEnd.');
+
+      engine.highlightTtsSentence('Yes.', 1);
+      expect(container.querySelector('.tts-active-span')?.id).toBe('fb2-p-2');
     });
   });
 

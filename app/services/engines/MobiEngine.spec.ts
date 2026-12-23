@@ -81,9 +81,55 @@ describe('MobiEngine & MobiParser', () => {
       });
 
       const parsed = MobiParser.parseDocument(sampleMobi);
-      expect(parsed.coverDataUrl).not.toBeNull();
-      expect(parsed.coverDataUrl).toContain('data:image/jpeg;base64,');
+      expect(MobiParser.extractCover(sampleMobi)).toEqual({
+        bytes: dummyJpeg,
+        mimeType: 'image/jpeg',
+      });
       expect(parsed.metadata.coverOffset).toBe(0);
+    });
+
+    it('numbers images from one and drops references to missing ones', () => {
+      const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0]);
+      const { htmlContent } = MobiParser.parseDocument(
+        createSampleMobi({
+          imageBytes: jpeg,
+          htmlContent:
+            '<p>a<img recindex="00001" alt="x">b<img recindex="00002">c<img src="kindle:embed:0001?mime=image/jpeg"/>d</p>',
+        }),
+      );
+      const image = `data:image/jpeg;base64,${btoa(String.fromCharCode(...jpeg))}`;
+      expect(htmlContent.split(image)).toHaveLength(3);
+      expect(htmlContent).toContain('alt="x"');
+      expect(htmlContent).toContain('bc');
+    });
+
+    it('decodes a character that is split between two text records', () => {
+      const text = new TextEncoder().encode('<p>Ї</p>');
+      // Header, two text records; the second starts in the middle of the letter.
+      const header = new Uint8Array(248);
+      const view = new DataView(header.buffer);
+      view.setUint16(0, 1);
+      view.setUint16(8, 2);
+      header.set(new TextEncoder().encode('MOBI'), 16);
+      view.setUint32(20, 232);
+      view.setUint32(28, 65001);
+      view.setUint32(108, 0xffffffff);
+      const records = [header, text.slice(0, 4), text.slice(4)];
+      const file = new Uint8Array(78 + 24 + 248 + text.length);
+      const fileView = new DataView(file.buffer);
+      fileView.setUint16(76, records.length);
+      let offset = 78 + 24;
+      records.forEach((record, i) => {
+        fileView.setUint32(78 + i * 8, offset);
+        file.set(record, offset);
+        offset += record.length;
+      });
+      expect(MobiParser.parseDocument(file).htmlContent).toBe('<p>Ї</p>');
+    });
+
+    it('reports an unsupported compression instead of showing garbage', () => {
+      const file = createSampleMobi({ compression: 17480 });
+      expect(() => MobiParser.parseDocument(file)).toThrow('compression 17480');
     });
 
     it('should throw an error for DRM encrypted MOBI files', () => {
@@ -157,6 +203,34 @@ describe('MobiEngine & MobiParser', () => {
       expect(recap?.text).toContain('First');
       expect(recap?.text).not.toContain('Second');
       expect(engine.getVisibleText().startsWith('Second end')).toBe(true);
+    });
+
+    it('keeps text that is not inside a paragraph', async () => {
+      await engine.init(
+        container,
+        createSampleMobi({
+          htmlContent:
+            '<html><body>Bare start <b>bold</b><br/>Second line<div>In div <p>Block</p> tail</div></body></html>',
+        }),
+      );
+      const texts = Array.from(container.querySelectorAll('.mobi-paragraph')).map((p) =>
+        p.textContent?.trim(),
+      );
+      expect(texts).toEqual(['Bare start bold', 'Second line', 'In div', 'Block', 'tail']);
+      // Older versions gave the only numbers to <b>, <br> and <p>.
+      expect(container.querySelector('#mobi-p-2')?.textContent).toBe('Block');
+    });
+
+    it('removes Kindle links that would open a broken page', async () => {
+      await engine.init(
+        container,
+        createSampleMobi({
+          htmlContent:
+            '<html><body><p><a href="kindle:pos:fid:0001">Note</a> <a href="https://a.test">Site</a></p></body></html>',
+        }),
+      );
+      const links = Array.from(container.querySelectorAll('a')).map((a) => a.getAttribute('href'));
+      expect(links).toEqual([null, 'https://a.test']);
     });
 
     it('should navigate to specific paragraph locator and numeric pages', async () => {

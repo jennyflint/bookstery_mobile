@@ -10,4 +10,6 @@ export interface TabBarItem {
   iconPaths: string[];
   /** Extra route prefixes that should mark this tab as active. */
   activePrefixes?: string[];
+  /** Number shown on the icon; hidden when zero. */
+  badgeCount?: number;
 }

@@ -35,4 +35,11 @@ export interface ExportedDocumentPayload {
   fileName: string;
   mimeType: string;
   content: string;
+  /** The content is Base64 of a binary file, not text. */
+  isBase64?: boolean;
+}
+
+export interface ShareExportOptions {
+  title: string;
+  text: string;
 }

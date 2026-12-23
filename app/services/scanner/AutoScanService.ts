@@ -4,7 +4,6 @@ import {
   NativeReaderBridge,
   fetchBookBytes,
   isNativeReaderBridgeAvailable,
-  toWebViewUrl,
 } from '../NativeReaderBridge';
 import { FileHashService, computeCanonicalBookId } from './FileHashService';
 import {
@@ -14,6 +13,9 @@ import {
 import { SqliteService } from '../database/SqliteService';
 import { BookRepository } from '../database/BookRepository';
 import { CoverGenerationQueueService } from '../covers/CoverGenerationQueueService';
+import { CoverTaskQueue } from '../covers/CoverTaskQueue';
+import { createBookCover } from '../covers/createBookCover';
+import { forgetRemovedBook, getRemovedBookIds } from './removedBooks';
 import { extractMobiMetadata } from '../covers/CoverExtractorService';
 import type {
   BookFormat,
@@ -36,6 +38,8 @@ const NATIVE_SCAN_EXTENSIONS = [
   '.djv',
 ];
 const SANDBOX_BOOK_PATH = /^books\/[0-9a-f]{8,}_(.+)$/i;
+/** A younger file without a book may belong to an import that has not saved its book yet. */
+const ORPHAN_MIN_AGE_MS = 10 * 60 * 1000;
 export const DEFAULT_DOWNLOAD_DIR = '/storage/emulated/0/Download';
 
 export function deriveDisplayNameFromUri(uri: string): string {
@@ -68,8 +72,8 @@ export class AutoScanService {
   private readonly sqliteService: SqliteService;
   private readonly bookRepository: BookRepository;
   private readonly coverQueue: CoverGenerationQueueService;
-  private coverTasks: Array<{ book: BookRecord; localPath: string }> = [];
-  private isProcessingCovers: boolean = false;
+  private pendingCovers: Set<Promise<unknown>> = new Set();
+  private runningCleanup: Promise<number> | null = null;
 
   constructor(
     directoryRepository: ScanDirectoryRepository = ScanDirectoryRepository.getInstance(),
@@ -231,8 +235,20 @@ export class AutoScanService {
    * file exists in one of the active scanned directories, reclaiming device storage.
    */
   async cleanupDuplicatedSandboxBooks(scannedFiles?: CrawledBookFile[]): Promise<number> {
+    // Started from several places at once: two runs would delete the files of each other.
+    this.runningCleanup ??= this.runSandboxCleanup(scannedFiles).finally(() => {
+      this.runningCleanup = null;
+    });
+    return this.runningCleanup;
+  }
+
+  private async runSandboxCleanup(scannedFiles?: CrawledBookFile[]): Promise<number> {
     try {
       await this.sqliteService.init();
+      if (Capacitor.isNativePlatform() && !this.sqliteService.isNativePlatform()) {
+        // The database did not open, so the list of books is not the real one.
+        return 0;
+      }
       const existingBooks = await this.bookRepository.getBooks();
       const sandboxedBooks = existingBooks.filter(
         (b) => b.file_path && SANDBOX_BOOK_PATH.test(b.file_path),
@@ -294,10 +310,10 @@ export class AutoScanService {
           continue;
         }
 
-        const originalFile =
-          (book.file_size
-            ? fileMapByNameAndSize.get(`${originalName}|${book.file_size}`)
-            : undefined) ?? fileMapByName.get(originalName);
+        // A file with the same name but another size is another book: keep the copy.
+        const originalFile = book.file_size
+          ? fileMapByNameAndSize.get(`${originalName}|${book.file_size}`)
+          : fileMapByName.get(originalName);
 
         if (originalFile) {
           const oldSandboxPath = book.file_path;
@@ -339,7 +355,9 @@ export class AutoScanService {
           for (const fileItem of readdirResult.files) {
             const fileName = typeof fileItem === 'string' ? fileItem : fileItem.name;
             const relativePath = `books/${fileName}`;
-            if (!referencedSandboxPaths.has(relativePath)) {
+            const modifiedAt = typeof fileItem === 'string' ? 0 : (fileItem.mtime ?? 0);
+            const isRecent = Date.now() - modifiedAt < ORPHAN_MIN_AGE_MS;
+            if (!referencedSandboxPaths.has(relativePath) && !isRecent) {
               try {
                 await Filesystem.deleteFile({
                   path: relativePath,
@@ -363,8 +381,10 @@ export class AutoScanService {
     }
   }
 
+  /** `skipRemoved` leaves out the books that the user removed from the library. */
   async scanAllActiveDirectories(
     onProgress?: (scannedFilesCount: number, currentFileName: string) => void,
+    skipRemoved: boolean = false,
   ): Promise<ScanResultSummary> {
     const settings = await this.directoryRepository.getSettings();
     let activeDirs = await this.directoryRepository.getActiveDirectories();
@@ -401,6 +421,7 @@ export class AutoScanService {
         settings.scan_subdirectories === 1,
         onProgress,
         combinedSummary.scannedFilesCount,
+        skipRemoved,
       );
 
       combinedSummary.scannedFilesCount += dirSummary.scannedFilesCount;
@@ -450,6 +471,7 @@ export class AutoScanService {
     isRecursive: boolean,
     onProgress?: (scannedFilesCount: number, currentFileName: string) => void,
     baseFileCount: number = 0,
+    skipRemoved: boolean = false,
   ): Promise<ScanResultSummary> {
     const summary = this.createEmptySummary();
     const nativeFiles = await this.crawlDirectoryNative(dirUri, isRecursive);
@@ -481,6 +503,7 @@ export class AutoScanService {
     }
 
     let progressCounter = baseFileCount;
+    const removedBookIds = skipRemoved ? getRemovedBookIds() : new Set<string>();
 
     for (const file of crawledFiles) {
       summary.scannedFilesCount++;
@@ -491,13 +514,14 @@ export class AutoScanService {
       }
 
       const existingRecordByPath = existingByPath.get(file.path);
-      if (
-        existingRecordByPath &&
-        existingRecordByPath.file_size !== undefined &&
-        existingRecordByPath.file_size !== null &&
-        existingRecordByPath.file_size === file.size
-      ) {
-        summary.skippedBooksCount++;
+      if (existingRecordByPath) {
+        if (existingRecordByPath.file_size === file.size) {
+          summary.skippedBooksCount++;
+        } else {
+          // The same book after an edit or a finished copy, not a new one.
+          await this.pointBookTo(existingRecordByPath, file, existingByPath);
+          summary.updatedBooksCount++;
+        }
         if (progressCounter % 25 === 0) {
           await this.yieldThread();
         }
@@ -511,6 +535,7 @@ export class AutoScanService {
           existingById,
           existingByPath,
           existingByNameAndSize,
+          removedBookIds,
         );
       } catch (err) {
         console.warn('[AutoScanService] Failed to process file:', file.name, err);
@@ -566,67 +591,41 @@ export class AutoScanService {
     existingById: Map<string, BookRecord>,
     existingByPath?: Map<string, BookRecord> | Set<string>,
     existingByNameAndSize?: Map<string, BookRecord>,
+    removedBookIds: Set<string> = new Set(),
   ): Promise<void> {
     const pathMap = existingByPath instanceof Map ? existingByPath : new Map<string, BookRecord>();
     const nameMap = existingByNameAndSize ?? new Map<string, BookRecord>();
     const normalizedName = file.name.trim().toLowerCase();
     const nameAndSizeKey = `${normalizedName}|${file.size}`;
 
-    // 1. Check if known by (name, size)
-    const existingByName = nameMap.get(nameAndSizeKey) || nameMap.get(`${file.name}|${file.size}`);
-    if (existingByName) {
-      if (SANDBOX_BOOK_PATH.test(existingByName.file_path)) {
+    // 1. Known by (name, size), or by the hash of both without reading the file
+    const hash = await computeCanonicalBookId(file.name, file.size);
+    const existing =
+      nameMap.get(nameAndSizeKey) ||
+      nameMap.get(`${file.name}|${file.size}`) ||
+      existingById.get(hash);
+    if (existing) {
+      const oldPath = existing.file_path;
+      if (SANDBOX_BOOK_PATH.test(oldPath)) {
         // Reclaim duplicate sandbox copy: point to original file and delete sandbox file
-        const oldSandboxPath = existingByName.file_path;
-        await this.sqliteService.updateFilePathAndSize(existingByName.id, file.path, file.size);
-        existingByName.file_path = file.path;
-        existingByName.file_size = file.size;
-        pathMap.set(file.path, existingByName);
+        await this.pointBookTo(existing, file, pathMap);
         try {
-          await Filesystem.deleteFile({
-            path: oldSandboxPath,
-            directory: Directory.Data,
-          });
+          await Filesystem.deleteFile({ path: oldPath, directory: Directory.Data });
         } catch {}
         summary.skippedBooksCount++;
-      } else if (existingByName.file_path !== file.path) {
-        await this.sqliteService.updateFilePathAndSize(existingByName.id, file.path, file.size);
-        existingByName.file_path = file.path;
-        existingByName.file_size = file.size;
-        pathMap.set(file.path, existingByName);
+      } else if (oldPath !== file.path && !(await this.isFilePresent(oldPath))) {
+        await this.pointBookTo(existing, file, pathMap);
         summary.updatedBooksCount++;
       } else {
+        // Another copy of the same file: the book stays with the one it already uses.
         summary.skippedBooksCount++;
       }
       return;
     }
 
-    // 2. Deterministic canonical hash without copying or reading into RAM
-    const hash = await computeCanonicalBookId(file.name, file.size);
-    const existingByHash = existingById.get(hash);
-    if (existingByHash) {
-      if (SANDBOX_BOOK_PATH.test(existingByHash.file_path)) {
-        const oldSandboxPath = existingByHash.file_path;
-        await this.sqliteService.updateFilePathAndSize(existingByHash.id, file.path, file.size);
-        existingByHash.file_path = file.path;
-        existingByHash.file_size = file.size;
-        pathMap.set(file.path, existingByHash);
-        try {
-          await Filesystem.deleteFile({
-            path: oldSandboxPath,
-            directory: Directory.Data,
-          });
-        } catch {}
-        summary.skippedBooksCount++;
-      } else if (existingByHash.file_path !== file.path || existingByHash.file_size !== file.size) {
-        await this.sqliteService.updateFilePathAndSize(existingByHash.id, file.path, file.size);
-        existingByHash.file_path = file.path;
-        existingByHash.file_size = file.size;
-        pathMap.set(file.path, existingByHash);
-        summary.updatedBooksCount++;
-      } else {
-        summary.skippedBooksCount++;
-      }
+    // 2. Removed from the library by the user
+    if (removedBookIds.has(hash)) {
+      summary.skippedBooksCount++;
       return;
     }
 
@@ -672,11 +671,7 @@ export class AutoScanService {
     };
 
     await this.sqliteService.upsertBook(newBook);
-    await this.sqliteService.updateFilePathAndSize(
-      newBook.id,
-      newBook.file_path,
-      newBook.file_size,
-    );
+    await forgetRemovedBook(newBook);
 
     existingById.set(newBook.id, newBook);
     nameMap.set(`${file.name.trim().toLowerCase()}|${file.size}`, newBook);
@@ -685,91 +680,44 @@ export class AutoScanService {
     nameMap.set(nameAndSizeKey, newBook);
 
     // Enqueue cover extraction asynchronously in background without blocking discovery loop
-    this.enqueueCoverGeneration(newBook, file.path);
+    this.enqueueCoverGeneration(newBook);
 
     summary.newBooksCount++;
     summary.newBookIds.push(newBook.id);
   }
 
-  enqueueCoverGeneration(book: BookRecord, localPath: string): void {
-    this.coverTasks.push({ book, localPath });
-    if (!this.isProcessingCovers) {
-      void this.processBackgroundCovers();
+  private async pointBookTo(
+    book: BookRecord,
+    file: CrawledBookFile,
+    pathMap: Map<string, BookRecord>,
+  ): Promise<void> {
+    await this.sqliteService.updateFilePathAndSize(book.id, file.path, file.size);
+    book.file_path = file.path;
+    book.file_size = file.size;
+    pathMap.set(file.path, book);
+  }
+
+  /** Whether the file of a book is still in the shared storage. */
+  private async isFilePresent(path: string): Promise<boolean> {
+    if (!path.startsWith('/') && !path.startsWith('file://')) return false;
+    try {
+      await Filesystem.stat({ path: path.startsWith('/') ? `file://${path}` : path });
+      return true;
+    } catch {
+      return false;
     }
   }
 
-  private async processBackgroundCovers(): Promise<void> {
-    if (this.isProcessingCovers) {
-      return;
-    }
-    this.isProcessingCovers = true;
-    while (this.coverTasks.length > 0) {
-      const task = this.coverTasks.shift();
-      if (task) {
-        try {
-          await this.generateNativeCover(task.book, task.localPath);
-        } catch {}
-        await this.yieldThread();
-      }
-    }
-    this.isProcessingCovers = false;
+  enqueueCoverGeneration(book: BookRecord): void {
+    const task = CoverTaskQueue.getInstance()
+      .run(book.id, () => createBookCover(book, null, this.coverQueue, this.sqliteService))
+      .finally(() => this.pendingCovers.delete(task));
+    this.pendingCovers.add(task);
   }
 
   async waitForPendingCovers(): Promise<void> {
-    while (this.isProcessingCovers || this.coverTasks.length > 0) {
-      await this.yieldThread();
-    }
-  }
-
-  async generateNativeCover(book: BookRecord, localPath: string): Promise<void> {
-    if (book.format === 'pdf') {
-      try {
-        const thumbnail = await NativeReaderBridge.generatePdfThumbnail({
-          uriOrPath: localPath,
-          bookId: book.id,
-          maxWidth: 360,
-        });
-        const resolvedPath =
-          (thumbnail as { coverPath?: string; path?: string; coverUri?: string }).coverPath ||
-          thumbnail?.path ||
-          (thumbnail as { coverPath?: string; path?: string; coverUri?: string }).coverUri;
-        if (resolvedPath) {
-          const coverUrl = toWebViewUrl(resolvedPath);
-          await this.sqliteService.updateCoverPath(book.id, coverUrl);
-          book.cover_path = coverUrl;
-          return;
-        }
-      } catch {
-        // Encrypted or malformed PDF: use the JS extractor below.
-      }
-    }
-
-    try {
-      let bytes: Uint8Array | ArrayBuffer | Blob | string | null = null;
-      if (Capacitor.isNativePlatform()) {
-        try {
-          bytes = await fetchBookBytes(localPath);
-        } catch {
-          try {
-            const res = await Filesystem.readFile({ path: localPath });
-            bytes = res.data;
-          } catch {}
-        }
-      } else {
-        try {
-          const res = await Filesystem.readFile({ path: localPath });
-          bytes = res.data;
-        } catch {
-          try {
-            bytes = await fetchBookBytes(localPath);
-          } catch {}
-        }
-      }
-      if (bytes) {
-        await this.coverQueue.enqueue(book.id, book.format, bytes);
-      }
-    } catch {
-      // A missing cover must never fail the import.
+    while (this.pendingCovers.size > 0) {
+      await Promise.all(this.pendingCovers);
     }
   }
 

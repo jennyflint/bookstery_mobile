@@ -19,6 +19,12 @@ function uint8ArrayToBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
+/** Value of an index field that is not used. */
+const NO_RECORD = 0xffffffff;
+
+/** Format version of KF8 (AZW3) books in the MOBI header. */
+const KF8_VERSION = 8;
+
 /**
  * Decompresses a PalmDOC LZ77 compressed byte array.
  */
@@ -210,9 +216,10 @@ export function parseRecord0(record0: Uint8Array): ParsedRecord0 {
   // MOBI Header begins at offset 16
   let encoding = 'utf-8';
   let fullName = '';
-  let firstImageIndex = 0xffffffff;
+  let firstImageIndex = NO_RECORD;
   let exthFlags = 0;
   let extraDataFlags = 0;
+  let fdstIndex: number | undefined;
 
   if (record0.length >= 40) {
     const magic = String.fromCharCode(
@@ -259,6 +266,11 @@ export function parseRecord0(record0: Uint8Array): ParsedRecord0 {
 
       if (mobiHeaderLength >= 228 && record0.length >= 244) {
         extraDataFlags = view.getUint16(242, false);
+      }
+
+      const formatVersion = view.getUint32(36, false);
+      if (formatVersion === KF8_VERSION && record0.length >= 196) {
+        fdstIndex = view.getUint32(192, false);
       }
     }
   }
@@ -361,9 +373,121 @@ export function parseRecord0(record0: Uint8Array): ParsedRecord0 {
       exthFlags,
       kf8BoundaryIndex: exth.kf8BoundaryIndex,
       extraDataFlags,
+      fdstIndex,
     },
     exth,
   };
+}
+
+/** The part of a file that is read: a combined file holds the book in the MOBI 6 and KF8 formats. */
+interface MobiBookPart {
+  /** Header of the whole file. */
+  fileHeader: ParsedRecord0;
+  /** Header of the part with the text, KF8 when the file has it. */
+  header: ParsedRecord0;
+  /** Index of the record with `header`; the other record numbers of a KF8 part start from it. */
+  headerIndex: number;
+}
+
+function selectBookPart(records: Uint8Array[]): MobiBookPart {
+  const firstRecord = records[0];
+  if (!firstRecord) {
+    throw new Error('PalmDB has no records');
+  }
+  const fileHeader = parseRecord0(firstRecord);
+  const boundary = fileHeader.exth.kf8BoundaryIndex;
+  const kf8Record = boundary ? records[boundary] : undefined;
+  if (boundary && kf8Record) {
+    try {
+      const header = parseRecord0(kf8Record);
+      if (header.palmDoc.recordCount > 0) {
+        return { fileHeader, header, headerIndex: boundary };
+      }
+    } catch {
+      // Damaged KF8 part: read the MOBI 6 one.
+    }
+  }
+  return { fileHeader, header: fileHeader, headerIndex: 0 };
+}
+
+/**
+ * Records with images and fonts in the order the book refers to them. A combined file keeps the
+ * common ones before the KF8 part, and their numbering continues there.
+ */
+function collectResources(records: Uint8Array[], part: MobiBookPart): Uint8Array[] {
+  const first = part.fileHeader.mobi.firstImageIndex;
+  if (part.headerIndex === 0) {
+    return first === NO_RECORD ? [] : records.slice(first);
+  }
+  const common = first === NO_RECORD ? [] : records.slice(first, part.headerIndex);
+  const own = part.header.mobi.firstImageIndex;
+  return own === NO_RECORD ? common : [...common, ...records.slice(part.headerIndex + own)];
+}
+
+/** Position where the HTML of a KF8 book ends: styles and SVG images follow it in the same text. */
+function findHtmlEnd(records: Uint8Array[], part: MobiBookPart): number | null {
+  const { fdstIndex } = part.header.mobi;
+  if (fdstIndex === undefined || fdstIndex === NO_RECORD) return null;
+  const table = records[part.headerIndex + fdstIndex];
+  if (!table || table.length < 20 || String.fromCharCode(...table.subarray(0, 4)) !== 'FDST') {
+    return null;
+  }
+  return new DataView(table.buffer, table.byteOffset, table.byteLength).getUint32(16, false);
+}
+
+function readBookText(records: Uint8Array[], part: MobiBookPart): string {
+  const { compression, recordCount } = part.header.palmDoc;
+  if (compression !== 1 && compression !== 2) {
+    throw new Error(`MOBI compression ${compression} is not supported`);
+  }
+
+  const chunks: Uint8Array[] = [];
+  let length = 0;
+  for (let i = 1; i <= recordCount; i++) {
+    const record = records[part.headerIndex + i];
+    if (!record) break;
+    const packed = stripTrailingDataEntries(record, part.header.mobi.extraDataFlags ?? 0);
+    const chunk = compression === 2 ? decompressPalmDoc(packed) : packed;
+    chunks.push(chunk);
+    length += chunk.length;
+  }
+
+  // Joined before decoding: a character may start in one record and end in the next.
+  const bytes = new Uint8Array(length);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.length;
+  }
+  const html = bytes.subarray(0, findHtmlEnd(records, part) ?? length);
+  return new TextDecoder(part.header.mobi.encoding).decode(html);
+}
+
+function toImageDataUrl(record: Uint8Array | undefined): string | null {
+  const mimeType = record && detectImageMimeType(record);
+  return mimeType ? `data:${mimeType};base64,${uint8ArrayToBase64(record)}` : null;
+}
+
+/** Replaces the references to image records with the images; broken references are removed. */
+function embedImages(html: string, resources: Uint8Array[]): string {
+  return html.replace(/<img\b([^>]*)>/gi, (tag: string, attributes: string) => {
+    const recordIndex = attributes.match(/recindex=["']?(\d+)/i)?.[1];
+    // KF8 numbers are written with the digits 0-9 and A-V.
+    const embedIndex = attributes.match(/src=["']kindle:embed:([0-9a-v]+)/i)?.[1];
+    if (!recordIndex && !embedIndex && !/src=["']kindle:/i.test(attributes)) {
+      return tag;
+    }
+
+    // Both kinds of references count from 1.
+    const index = recordIndex ? parseInt(recordIndex, 10) : parseInt(embedIndex ?? '0', 32);
+    const source = toImageDataUrl(resources[index - 1]);
+    if (!source) return '';
+    const otherAttributes = attributes
+      .replace(/\s(?:src|recindex|class)=(?:"[^"]*"|'[^']*'|[^\s"'>]+)/gi, '')
+      .replace(/\/\s*$/, '')
+      .trim();
+    return `<img src="${source}" class="max-w-full my-4 rounded mx-auto" ${otherAttributes}>`;
+  });
 }
 
 export class MobiParser {
@@ -409,176 +533,45 @@ export class MobiParser {
     }
   }
 
+  /** Cover image of the book, or its first image. Does not read the text of the book. */
+  static extractCover(buffer: Uint8Array): { bytes: Uint8Array; mimeType: string } | null {
+    const { records } = parsePalmDb(buffer);
+    const part = selectBookPart(records);
+    const resources = collectResources(records, part);
+    const { exth } = part.header;
+    const fileExth = part.fileHeader.exth;
+    const candidates = [
+      exth.coverOffset ?? fileExth.coverOffset,
+      exth.thumbnailOffset ?? fileExth.thumbnailOffset,
+      resources.findIndex((record) => detectImageMimeType(record) !== null),
+    ];
+    for (const index of candidates) {
+      const bytes = index === undefined ? undefined : resources[index];
+      const mimeType = bytes && detectImageMimeType(bytes);
+      if (mimeType) return { bytes, mimeType };
+    }
+    return null;
+  }
+
   /**
    * Parses complete MOBI / AZW / AZW3 document.
    */
   static parseDocument(buffer: Uint8Array): MobiParsedDocument {
-    const db = parsePalmDb(buffer);
-    if (db.records.length === 0) {
-      throw new Error('PalmDB has no records');
-    }
-
-    const rec0 = parseRecord0(db.records[0]);
-
-    // Check if KF8 boundary exists and is valid
-    let useKf8 = false;
-    let targetRec0 = rec0;
-    let textStartIndex = 1;
-    let textRecordCount = rec0.palmDoc.recordCount;
-    let compression = rec0.palmDoc.compression;
-    let extraDataFlags = rec0.mobi.extraDataFlags || 0;
-    let encoding = rec0.mobi.encoding;
-    let firstImageIndex = rec0.mobi.firstImageIndex;
-
-    if (
-      rec0.exth.kf8BoundaryIndex !== undefined &&
-      rec0.exth.kf8BoundaryIndex > 0 &&
-      rec0.exth.kf8BoundaryIndex < db.records.length &&
-      rec0.exth.kf8BoundaryIndex !== 0xffffffff
-    ) {
-      try {
-        const kf8Header = parseRecord0(db.records[rec0.exth.kf8BoundaryIndex]);
-        if (kf8Header.palmDoc.recordCount > 0) {
-          useKf8 = true;
-          targetRec0 = kf8Header;
-          textStartIndex = rec0.exth.kf8BoundaryIndex + 1;
-          textRecordCount = kf8Header.palmDoc.recordCount;
-          compression = kf8Header.palmDoc.compression;
-          extraDataFlags = kf8Header.mobi.extraDataFlags || 0;
-          encoding = kf8Header.mobi.encoding;
-          firstImageIndex = kf8Header.mobi.firstImageIndex;
-        }
-      } catch {
-        // Fall back to MOBI6
-      }
-    }
-
-    // Extract text records
-    const textChunks: string[] = [];
-    let textDecoder: TextDecoder;
-    try {
-      textDecoder = new TextDecoder(encoding);
-    } catch {
-      textDecoder = new TextDecoder('utf-8');
-    }
-
-    for (let i = 0; i < textRecordCount; i++) {
-      const recIdx = textStartIndex + i;
-      if (recIdx >= db.records.length) break;
-
-      let recBytes = db.records[recIdx];
-      if (recBytes.length === 0) continue;
-
-      recBytes = stripTrailingDataEntries(recBytes, extraDataFlags);
-
-      if (compression === 2) {
-        recBytes = decompressPalmDoc(recBytes);
-      }
-
-      textChunks.push(textDecoder.decode(recBytes));
-    }
-
-    let rawHtml = textChunks.join('');
-
-    // Extract embedded images
-    const images = new Map<number, string>();
-    let coverDataUrl: string | null = null;
-
-    if (firstImageIndex !== 0xffffffff && firstImageIndex < db.records.length) {
-      for (let r = firstImageIndex; r < db.records.length; r++) {
-        const imgBytes = db.records[r];
-        const mime = detectImageMimeType(imgBytes);
-        if (mime) {
-          const dataUrl = `data:${mime};base64,${uint8ArrayToBase64(imgBytes)}`;
-          const relative1Based = r - firstImageIndex + 1;
-          const relative0Based = r - firstImageIndex;
-          images.set(relative1Based, dataUrl);
-          images.set(relative0Based, dataUrl);
-          images.set(r, dataUrl);
-        }
-      }
-
-      // Determine cover image
-      const coverOffset = targetRec0.exth.coverOffset ?? rec0.exth.coverOffset;
-      const thumbOffset = targetRec0.exth.thumbnailOffset ?? rec0.exth.thumbnailOffset;
-
-      if (coverOffset !== undefined && coverOffset !== 0xffffffff) {
-        const coverIdx = firstImageIndex + coverOffset;
-        coverDataUrl = images.get(coverIdx) || null;
-      }
-      if (!coverDataUrl && thumbOffset !== undefined && thumbOffset !== 0xffffffff) {
-        const thumbIdx = firstImageIndex + thumbOffset;
-        coverDataUrl = images.get(thumbIdx) || null;
-      }
-      if (!coverDataUrl) {
-        // Fallback to the first image in the map
-        for (let r = firstImageIndex; r < db.records.length; r++) {
-          if (images.has(r)) {
-            coverDataUrl = images.get(r) || null;
-            break;
-          }
-        }
-      }
-    }
-
-    // Rewrite images in HTML content
-    rawHtml = rawHtml.replace(/<img\b([^>]*)>/gi, (match, attrs) => {
-      let resolvedSrc = '';
-
-      // Check recindex="NNNN"
-      const recindexMatch = attrs.match(/recindex=["']?(\d+)["']?/i);
-      if (recindexMatch) {
-        const idx = parseInt(recindexMatch[1], 10);
-        resolvedSrc = images.get(idx) || '';
-      }
-
-      // Check kindle:embed:NNNN
-      if (!resolvedSrc) {
-        const embedMatch = attrs.match(/src=["']kindle:embed:0*(\d+)[^"']*["']/i);
-        if (embedMatch) {
-          const idx = parseInt(embedMatch[1], 10);
-          resolvedSrc = images.get(idx) || '';
-        }
-      }
-
-      // Check flow:
-      if (!resolvedSrc) {
-        const flowMatch = attrs.match(/src=["']kindle:flow:0*(\d+)[^"']*["']/i);
-        if (flowMatch) {
-          const idx = parseInt(flowMatch[1], 10);
-          resolvedSrc = images.get(idx) || '';
-        }
-      }
-
-      if (resolvedSrc) {
-        const cleanAttrs = attrs
-          .replace(/src=["'][^"']*["']/i, '')
-          .replace(/recindex=["'][^"']*["']/i, '')
-          .trim();
-        return `<img src="${resolvedSrc}" class="max-w-full my-4 rounded mx-auto" ${cleanAttrs} />`;
-      }
-
-      return match;
-    });
-
-    // Parse chapters / TOC and paragraphs
-    const chapters: Array<{ id: string; title: string; locator: string }> = [];
-
-    const metadata: MobiExthMetadata = {
-      title: targetRec0.exth.title || rec0.exth.title || rec0.mobi.fullName,
-      author: targetRec0.exth.author || rec0.exth.author,
-      description: targetRec0.exth.description || rec0.exth.description,
-      coverOffset: targetRec0.exth.coverOffset ?? rec0.exth.coverOffset,
-      thumbnailOffset: targetRec0.exth.thumbnailOffset ?? rec0.exth.thumbnailOffset,
-      kf8BoundaryIndex: targetRec0.exth.kf8BoundaryIndex ?? rec0.exth.kf8BoundaryIndex,
-    };
+    const { records } = parsePalmDb(buffer);
+    const part = selectBookPart(records);
+    const { exth } = part.header;
+    const fileExth = part.fileHeader.exth;
 
     return {
-      metadata,
-      htmlContent: rawHtml,
-      chapters,
-      images,
-      coverDataUrl,
+      metadata: {
+        title: exth.title || fileExth.title || part.fileHeader.mobi.fullName,
+        author: exth.author || fileExth.author,
+        description: exth.description || fileExth.description,
+        coverOffset: exth.coverOffset ?? fileExth.coverOffset,
+        thumbnailOffset: exth.thumbnailOffset ?? fileExth.thumbnailOffset,
+        kf8BoundaryIndex: exth.kf8BoundaryIndex ?? fileExth.kf8BoundaryIndex,
+      },
+      htmlContent: embedImages(readBookText(records, part), collectResources(records, part)),
     };
   }
 }

@@ -2,14 +2,12 @@ import { Directory, Filesystem } from '@capacitor/filesystem';
 import { ref } from 'vue';
 import { extractMobiMetadata } from '../services/covers/CoverExtractorService';
 import { CoverGenerationQueueService } from '../services/covers/CoverGenerationQueueService';
+import { CoverTaskQueue } from '../services/covers/CoverTaskQueue';
+import { createBookCover } from '../services/covers/createBookCover';
 import { ScanDirectoryRepository } from '../services/database/ScanDirectoryRepository';
 import { SqliteService } from '../services/database/SqliteService';
-import {
-  NativeReaderBridge,
-  fetchBookBytes,
-  isNativeReaderBridgeAvailable,
-  toWebViewUrl,
-} from '../services/NativeReaderBridge';
+import { loadBookBytesNative } from '../services/BookFileLoader';
+import { NativeReaderBridge, isNativeReaderBridgeAvailable } from '../services/NativeReaderBridge';
 import { AutoScanService } from '../services/scanner/AutoScanService';
 import { DeviceFileScannerService } from '../services/scanner/DeviceFileScannerService';
 import { FileHashService, computeCanonicalBookId } from '../services/scanner/FileHashService';
@@ -53,6 +51,17 @@ export function useDeviceScanner() {
   const scannerService = new DeviceFileScannerService();
   const libraryStore = useLibraryStore();
   const coverQueue = CoverGenerationQueueService.getInstance();
+
+  /** Makes the cover in the background. A MOBI file also has the real title and author. */
+  const enqueueCover = (book: BookRecord): void => {
+    void CoverTaskQueue.getInstance().run(book.id, async () => {
+      const bytes = book.format === 'mobi' ? await loadBookBytesNative(book.file_path) : null;
+      if (bytes) {
+        await libraryStore.updateMetadata(book.id, extractMobiMetadata(bytes));
+      }
+      return await createBookCover(book, bytes);
+    });
+  };
 
   const scanDevice = async (): Promise<ScannedFile[]> => {
     isScanning.value = true;
@@ -247,49 +256,7 @@ export function useDeviceScanner() {
               const addResult = await libraryStore.addBook(bookRecord);
               if (addResult.success) {
                 importedCount++;
-                void (async () => {
-                  try {
-                    if (format === 'pdf' && isNativeReaderBridgeAvailable()) {
-                      try {
-                        const thumbnail = await NativeReaderBridge.generatePdfThumbnail({
-                          uriOrPath: normalizedPath,
-                          bookId: bookRecord.id,
-                          maxWidth: 360,
-                        });
-                        await libraryStore.updateCover(bookRecord.id, toWebViewUrl(thumbnail.path));
-                        return;
-                      } catch {
-                        // Fall through to coverQueue
-                      }
-                    }
-                    const bytes = await fetchBookBytes(normalizedPath);
-                    if (bytes && bytes.byteLength > 0) {
-                      if (format === 'mobi') {
-                        try {
-                          const meta = extractMobiMetadata(bytes);
-                          if (meta.title && meta.title !== bookRecord.title) {
-                            bookRecord.title = meta.title;
-                            await SqliteService.getInstance().upsertBook(bookRecord);
-                          }
-                          if (meta.author && meta.author !== bookRecord.author) {
-                            bookRecord.author = meta.author;
-                            await SqliteService.getInstance().upsertBook(bookRecord);
-                          }
-                        } catch {}
-                      }
-                      const coverPath = await coverQueue.enqueue(
-                        bookRecord.id,
-                        bookRecord.format,
-                        bytes,
-                      );
-                      if (coverPath) {
-                        await libraryStore.updateCover(bookRecord.id, coverPath);
-                      }
-                    }
-                  } catch {
-                    // Missing cover must never fail import
-                  }
-                })();
+                enqueueCover(bookRecord);
               } else if (addResult.isDuplicate) {
                 duplicateCount++;
               }
@@ -312,31 +279,7 @@ export function useDeviceScanner() {
               const addResult = await libraryStore.addBook(imported);
               if (addResult.success) {
                 importedCount++;
-
-                let fileContent: string | ArrayBuffer | Uint8Array | Blob | undefined;
-                try {
-                  const readRes = await Filesystem.readFile({
-                    path: imported.file_path,
-                    directory: Directory.Data,
-                  });
-                  fileContent = readRes.data;
-                } catch {
-                  try {
-                    const readRes = await Filesystem.readFile({
-                      path: file.path,
-                      directory: Directory.Documents,
-                    });
-                    fileContent = readRes.data;
-                  } catch {}
-                }
-
-                if (fileContent) {
-                  coverQueue.enqueue(imported.id, imported.format, fileContent).then((coverPath) => {
-                    if (coverPath) {
-                      libraryStore.updateCover(imported.id, coverPath);
-                    }
-                  });
-                }
+                enqueueCover(imported);
               } else if (addResult.isDuplicate) {
                 duplicateCount++;
               }
@@ -516,47 +459,7 @@ export function useDeviceScanner() {
       return { status: 'duplicate', title: candidateTitle, bookId: addResult.book?.id };
     }
 
-    void (async () => {
-      try {
-        if (format === 'pdf') {
-          try {
-            const thumbnail = await NativeReaderBridge.generatePdfThumbnail({
-              uriOrPath: copy.path,
-              bookId: bookRecord.id,
-              maxWidth: 360,
-            });
-            await libraryStore.updateCover(bookRecord.id, toWebViewUrl(thumbnail.path));
-            return;
-          } catch {
-            // Encrypted or malformed PDF: try the JS extractor.
-          }
-        }
-        const fileBytes = await fetchBookBytes(copy.path);
-        if (format === 'mobi' && fileBytes && fileBytes.byteLength > 0) {
-          try {
-            const meta = extractMobiMetadata(fileBytes);
-            if (meta.title && meta.title !== bookRecord.title) {
-              bookRecord.title = meta.title;
-              await SqliteService.getInstance().upsertBook(bookRecord);
-            }
-            if (meta.author && meta.author !== bookRecord.author) {
-              bookRecord.author = meta.author;
-              await SqliteService.getInstance().upsertBook(bookRecord);
-            }
-          } catch {}
-        }
-        const coverPath = await coverQueue.enqueue(
-          bookRecord.id,
-          bookRecord.format,
-          fileBytes,
-        );
-        if (coverPath) {
-          await libraryStore.updateCover(bookRecord.id, coverPath);
-        }
-      } catch {
-        // A missing cover must never fail the import.
-      }
-    })();
+    enqueueCover(bookRecord);
 
     return { status: 'imported', bookId: bookRecord.id };
   };
@@ -662,14 +565,7 @@ export function useDeviceScanner() {
         const addResult = await libraryStore.addBook(bookRecord);
         if (addResult.success) {
           importedCount++;
-          coverQueue
-            .enqueue(bookRecord.id, bookRecord.format, base64Data)
-            .then((coverPath) => {
-              if (coverPath) {
-                libraryStore.updateCover(bookRecord.id, coverPath);
-              }
-            })
-            .catch(() => {});
+          enqueueCover(bookRecord);
         } else if (addResult.isDuplicate) {
           duplicates.push(candidateTitle);
         }

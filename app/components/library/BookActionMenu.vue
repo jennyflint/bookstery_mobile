@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
+import { useChatBookStore } from '../../stores/chatBookStore';
 import type { BookRecord, CollectionFilter } from '../../types';
 
 interface Props {
@@ -18,10 +19,12 @@ const emit = defineEmits<{
   (e: 'toggle-finished', book: BookRecord): void;
   (e: 'toggle-pin', book: BookRecord): void;
   (e: 'remove-from-collection', payload: { book: BookRecord; collectionId: number }): void;
+  (e: 'convert-to-chat', book: BookRecord): void;
   (e: 'delete-book', book: BookRecord): void;
 }>();
 
 const { t } = useI18n();
+const chatBookStore = useChatBookStore();
 
 const isPinned = computed((): boolean => {
   return props.book?.is_pinned === 1;
@@ -34,6 +37,17 @@ const isFinished = computed((): boolean => {
 const isInsideSpecificCollection = computed((): boolean => {
   return typeof props.currentCollectionId === 'number';
 });
+
+const canConvertToChat = computed((): boolean => {
+  return chatBookStore.canConvert(props.book?.format);
+});
+
+const handleConvertToChat = (): void => {
+  if (props.book) {
+    emit('convert-to-chat', props.book);
+    emit('close');
+  }
+};
 
 const handleTogglePin = (): void => {
   if (props.book) {
@@ -163,6 +177,29 @@ const handleDeleteBook = (): void => {
               />
             </svg>
             <span>{{ isPinned ? t('library.unpinBook') : t('library.pinToTop') }}</span>
+          </button>
+
+          <button
+            v-if="canConvertToChat"
+            type="button"
+            data-testid="convert-to-chat-action"
+            class="flex w-full items-center gap-3 rounded-2xl border border-[#C8E695]/30 bg-white/70 px-4 py-3 text-sm font-semibold text-[#3E5725] transition-all hover:bg-white active:scale-[0.99]"
+            @click="handleConvertToChat"
+          >
+            <svg
+              class="h-5 w-5 text-[#3E5725]"
+              fill="none"
+              viewBox="0 0 24 24"
+              stroke="currentColor"
+            >
+              <path
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                stroke-width="2"
+                d="M17 8h2a2 2 0 012 2v6a2 2 0 01-2 2h-2v4l-4-4H9a2 2 0 01-1.414-.586m0 0L11 14h4a2 2 0 002-2V6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2v4l.586-.586z"
+              />
+            </svg>
+            <span>{{ t('chatBook.action') }}</span>
           </button>
 
           <button

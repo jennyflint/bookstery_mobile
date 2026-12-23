@@ -24,6 +24,7 @@ export const mockFilesystem = {
     External: 'EXTERNAL',
     ExternalStorage: 'EXTERNAL_STORAGE',
   },
+  Encoding: { UTF8: 'utf8' },
   checkPermissions: vi.fn().mockResolvedValue({ publicStorage: 'granted' }),
   requestPermissions: vi.fn().mockResolvedValue({ publicStorage: 'granted' }),
   readFile: vi.fn().mockResolvedValue({ data: 'mock-file-content' }),

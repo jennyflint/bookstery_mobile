@@ -23,6 +23,7 @@ describe('AutoScanService native pipeline', () => {
   let sqlite: {
     init: ReturnType<typeof vi.fn>;
     updateFilePathAndSize: ReturnType<typeof vi.fn>;
+    isNativePlatform: ReturnType<typeof vi.fn>;
     upsertBook: ReturnType<typeof vi.fn>;
     updateCoverPath: ReturnType<typeof vi.fn>;
   };
@@ -35,6 +36,7 @@ describe('AutoScanService native pipeline', () => {
     sqlite = {
       init: vi.fn().mockResolvedValue(undefined),
       updateFilePathAndSize: vi.fn().mockResolvedValue(undefined),
+      isNativePlatform: vi.fn().mockReturnValue(true),
       upsertBook: vi.fn().mockResolvedValue(undefined),
       updateCoverPath: vi.fn().mockResolvedValue(undefined),
     };

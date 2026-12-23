@@ -1,21 +1,12 @@
 import * as pdfjsLib from 'pdfjs-dist';
 import JSZip from 'jszip';
 import type { BookFormat } from '../../types';
-import {
-  parsePalmDb,
-  parseRecord0,
-  detectImageMimeType,
-  MobiParser,
-} from '../engines/MobiParser';
+import { MobiParser } from '../engines/MobiParser';
 import { isDjVuBuffer, parseDjVuDocument } from '../engines/DjvuParser';
+import { decodeFb2Bytes, readFb2Archive } from '../engines/fb2Text';
+import { initPdfWorker } from '../engines/pdfWorker';
 
-function initPdfWorker(): void {
-  if (typeof window !== 'undefined' && pdfjsLib.GlobalWorkerOptions) {
-    if (!pdfjsLib.GlobalWorkerOptions.workerSrc) {
-      pdfjsLib.GlobalWorkerOptions.workerSrc = `https://cdnjs.cloudflare.com/ajax/libs/pdf.js/${pdfjsLib.version || '3.11.174'}/pdf.worker.min.js`;
-    }
-  }
-}
+const IMAGE_DECODE_TIMEOUT_MS = 1_000;
 
 function base64ToUint8Array(base64: string): Uint8Array {
   const clean = base64.trim().replace(/\s/g, '');
@@ -26,21 +17,6 @@ function base64ToUint8Array(base64: string): Uint8Array {
     bytes[i] = binaryString.charCodeAt(i);
   }
   return bytes;
-}
-
-function uint8ArrayToBase64(bytes: Uint8Array): string {
-  let binary = '';
-  const chunkSize = 8192;
-  const len = bytes.length;
-  for (let i = 0; i < len; i += chunkSize) {
-    const chunk = bytes.subarray(i, Math.min(i + chunkSize, len));
-    let chunkStr = '';
-    for (let j = 0; j < chunk.length; j++) {
-      chunkStr += String.fromCharCode(chunk[j]);
-    }
-    binary += chunkStr;
-  }
-  return btoa(binary);
 }
 
 async function canvasToWebpBytes(
@@ -68,6 +44,46 @@ async function canvasToWebpBytes(
   return null;
 }
 
+/** An embedded image as something a canvas can draw, or null when the browser cannot decode it. */
+async function decodeImage(
+  imageData: Uint8Array,
+  mimeType: string,
+): Promise<{ source: CanvasImageSource; width: number; height: number; release: () => void } | null> {
+  const blob = new Blob([imageData as BlobPart], { type: mimeType });
+  if (typeof createImageBitmap === 'function') {
+    try {
+      const bitmap = await createImageBitmap(blob);
+      return {
+        source: bitmap,
+        width: bitmap.width,
+        height: bitmap.height,
+        release: () => bitmap.close(),
+      };
+    } catch {
+      // Not a raster image (e.g. SVG): the <img> element may still show it.
+    }
+  }
+
+  const url = URL.createObjectURL(blob);
+  const img = new Image();
+  const isLoaded = await new Promise<boolean>((resolve) => {
+    img.onload = () => resolve(true);
+    img.onerror = () => resolve(false);
+    setTimeout(() => resolve(false), IMAGE_DECODE_TIMEOUT_MS);
+    img.src = url;
+  });
+  if (!isLoaded || !img.naturalWidth || !img.naturalHeight) {
+    URL.revokeObjectURL(url);
+    return null;
+  }
+  return {
+    source: img,
+    width: img.naturalWidth,
+    height: img.naturalHeight,
+    release: () => URL.revokeObjectURL(url),
+  };
+}
+
 async function convertImageBytesToWebP(
   imageData: Uint8Array,
   mimeType: string = 'image/jpeg',
@@ -78,27 +94,15 @@ async function convertImageBytesToWebP(
     return imageData;
   }
 
+  let image: Awaited<ReturnType<typeof decodeImage>> = null;
   try {
-    const base64 = uint8ArrayToBase64(imageData);
-    const dataUrl = `data:${mimeType};base64,${base64}`;
-
-    const img = new Image();
-    const isLoaded = await new Promise<boolean>((resolve) => {
-      img.onload = () => resolve(true);
-      img.onerror = () => resolve(false);
-      img.src = dataUrl;
-      if (img.complete && img.naturalWidth > 0) {
-        resolve(true);
-      }
-      setTimeout(() => resolve(false), 200);
-    });
-
-    if (!isLoaded || !img.naturalWidth || !img.naturalHeight) {
+    image = await decodeImage(imageData, mimeType);
+    if (!image) {
       return imageData;
     }
 
-    let targetWidth = img.naturalWidth;
-    let targetHeight = img.naturalHeight;
+    let targetWidth = image.width;
+    let targetHeight = image.height;
     if (targetWidth > maxWidth) {
       targetHeight = Math.round((targetHeight * maxWidth) / targetWidth);
       targetWidth = maxWidth;
@@ -112,11 +116,15 @@ async function convertImageBytesToWebP(
       return imageData;
     }
 
-    ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
+    ctx.drawImage(image.source, 0, 0, targetWidth, targetHeight);
     const webpBytes = await canvasToWebpBytes(canvas, quality);
+    canvas.width = 0;
+    canvas.height = 0;
     return webpBytes || imageData;
   } catch {
     return imageData;
+  } finally {
+    image?.release();
   }
 }
 
@@ -165,22 +173,6 @@ function resolveRelativePath(basePath: string, relativePath: string): string {
   return resolvedParts.join('/');
 }
 
-function decodeFb2Xml(bytes: Uint8Array): string {
-  const utf8Decoder = new TextDecoder('utf-8');
-  let decoded = utf8Decoder.decode(bytes);
-  const encodingMatch = decoded.slice(0, 200).match(/encoding=["']([^"']+)["']/i);
-  if (encodingMatch && encodingMatch[1]) {
-    const encoding = encodingMatch[1].toLowerCase();
-    if (encoding !== 'utf-8' && encoding !== 'utf8') {
-      try {
-        const customDecoder = new TextDecoder(encoding);
-        decoded = customDecoder.decode(bytes);
-      } catch {}
-    }
-  }
-  return decoded;
-}
-
 export class CoverExtractorService {
   async extractCover(
     format: BookFormat,
@@ -212,6 +204,8 @@ export class CoverExtractorService {
       const loadingTask = pdfjsLib.getDocument({
         data: rawBytes,
         cMapPacked: true,
+        // A crafted font could otherwise run its own script in the app (CVE-2024-4367).
+        isEvalSupported: false,
       });
       pdfDoc = await loadingTask.promise;
 
@@ -383,29 +377,11 @@ export class CoverExtractorService {
 
   async extractFb2Cover(data: Uint8Array | ArrayBuffer | Blob | string): Promise<Uint8Array | null> {
     const rawBytes = await normalizeToUint8Array(data);
-    let xmlString = '';
-
-    const isZip =
-      rawBytes.length > 4 &&
-      rawBytes[0] === 0x50 &&
-      rawBytes[1] === 0x4b &&
-      rawBytes[2] === 0x03 &&
-      rawBytes[3] === 0x04;
-
-    if (isZip) {
-      const zip = await JSZip.loadAsync(rawBytes);
-      const fb2EntryKey = Object.keys(zip.files).find((key) => key.toLowerCase().endsWith('.fb2'));
-      if (!fb2EntryKey) {
-        return null;
-      }
-      const fb2Entry = zip.file(fb2EntryKey);
-      if (!fb2Entry) {
-        return null;
-      }
-      xmlString = await fb2Entry.async('string');
-    } else {
-      xmlString = decodeFb2Xml(rawBytes);
+    const fb2Bytes = await readFb2Archive(rawBytes);
+    if (!fb2Bytes) {
+      return null;
     }
+    const xmlString = decodeFb2Bytes(fb2Bytes);
 
     const parser = new DOMParser();
     const doc = parser.parseFromString(xmlString, 'text/xml');
@@ -459,80 +435,8 @@ export class CoverExtractorService {
     data: Uint8Array | ArrayBuffer | Blob | string,
   ): Promise<Uint8Array | null> {
     try {
-      const rawBytes = await normalizeToUint8Array(data);
-      const parsedDb = parsePalmDb(rawBytes);
-      if (parsedDb.records.length === 0) return null;
-
-      const rec0 = parseRecord0(parsedDb.records[0]);
-      let targetRec0 = rec0;
-      let firstImageIndex = rec0.mobi.firstImageIndex;
-
-      if (
-        rec0.exth.kf8BoundaryIndex !== undefined &&
-        rec0.exth.kf8BoundaryIndex > 0 &&
-        rec0.exth.kf8BoundaryIndex < parsedDb.records.length &&
-        rec0.exth.kf8BoundaryIndex !== 0xffffffff
-      ) {
-        try {
-          const kf8Header = parseRecord0(parsedDb.records[rec0.exth.kf8BoundaryIndex]);
-          if (kf8Header.mobi.firstImageIndex !== 0xffffffff) {
-            targetRec0 = kf8Header;
-            firstImageIndex = kf8Header.mobi.firstImageIndex;
-          }
-        } catch {}
-      }
-
-      if (firstImageIndex === 0xffffffff || firstImageIndex >= parsedDb.records.length) {
-        return null;
-      }
-
-      const coverOffset = targetRec0.exth.coverOffset ?? rec0.exth.coverOffset;
-      const thumbOffset = targetRec0.exth.thumbnailOffset ?? rec0.exth.thumbnailOffset;
-
-      let coverBytes: Uint8Array | null = null;
-      let coverMime = 'image/jpeg';
-
-      if (coverOffset !== undefined && coverOffset !== 0xffffffff) {
-        const idx = firstImageIndex + coverOffset;
-        if (idx < parsedDb.records.length) {
-          const bytes = parsedDb.records[idx];
-          const mime = detectImageMimeType(bytes);
-          if (mime) {
-            coverBytes = bytes;
-            coverMime = mime;
-          }
-        }
-      }
-
-      if (!coverBytes && thumbOffset !== undefined && thumbOffset !== 0xffffffff) {
-        const idx = firstImageIndex + thumbOffset;
-        if (idx < parsedDb.records.length) {
-          const bytes = parsedDb.records[idx];
-          const mime = detectImageMimeType(bytes);
-          if (mime) {
-            coverBytes = bytes;
-            coverMime = mime;
-          }
-        }
-      }
-
-      if (!coverBytes) {
-        for (let r = firstImageIndex; r < parsedDb.records.length; r++) {
-          const bytes = parsedDb.records[r];
-          const mime = detectImageMimeType(bytes);
-          if (mime) {
-            coverBytes = bytes;
-            coverMime = mime;
-            break;
-          }
-        }
-      }
-
-      if (!coverBytes) {
-        return null;
-      }
-
-      return await convertImageBytesToWebP(coverBytes, coverMime, 300, 0.8);
+      const cover = MobiParser.extractCover(await normalizeToUint8Array(data));
+      return cover ? await convertImageBytesToWebP(cover.bytes, cover.mimeType, 300, 0.8) : null;
     } catch {
       return null;
     }

@@ -14,6 +14,7 @@ public class MainActivity extends BridgeActivity {
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(BooksteryGoogleAuthPlugin.class);
         registerPlugin(NativeReaderBridgePlugin.class);
+        registerPlugin(BooksterySecureStoragePlugin.class);
         super.onCreate(savedInstanceState);
 
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {

@@ -46,7 +46,8 @@ export function useVolumePageTurn(options: UseVolumePageTurnOptions) {
   let pluginListenerHandle: PluginListenerHandle | null = null;
   let appStateListenerHandle: PluginListenerHandle | null = null;
   let iframeObserver: MutationObserver | null = null;
-  const attachedIframes = new WeakSet<HTMLIFrameElement>();
+  let isUnmounted = false;
+  const knownIframes = new WeakSet<HTMLIFrameElement>();
 
   const dispatchPageTurn = async (direction: VolumeDirection): Promise<void> => {
     if (!shouldIntercept.value) {
@@ -106,13 +107,10 @@ export function useVolumePageTurn(options: UseVolumePageTurnOptions) {
   };
 
   const attachIframeKeydown = (iframe: HTMLIFrameElement): void => {
-    if (attachedIframes.has(iframe)) return;
     try {
+      // The same listener is added to a document only once.
       const doc = iframe.contentDocument || iframe.contentWindow?.document;
-      if (doc) {
-        attachedIframes.add(iframe);
-        doc.addEventListener('keydown', handleKeydown, true);
-      }
+      doc?.addEventListener('keydown', handleKeydown, true);
     } catch {
       // Cross-origin iframe security fallback
     }
@@ -122,9 +120,32 @@ export function useVolumePageTurn(options: UseVolumePageTurnOptions) {
     if (typeof document === 'undefined') return;
     const iframes = document.querySelectorAll('iframe');
     iframes.forEach((iframe) => {
+      if (knownIframes.has(iframe)) return;
+      knownIframes.add(iframe);
       attachIframeKeydown(iframe);
-      iframe.addEventListener('load', () => attachIframeKeydown(iframe), { once: true });
+      // Every load replaces the document of the frame.
+      iframe.addEventListener('load', () => attachIframeKeydown(iframe));
     });
+  };
+
+  const removeListeners = async (): Promise<void> => {
+    iframeObserver?.disconnect();
+    iframeObserver = null;
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('volumeButtonPressed', handleWindowCustomEvent);
+      window.removeEventListener('keydown', handleKeydown, true);
+    }
+
+    const handles = [pluginListenerHandle, appStateListenerHandle];
+    pluginListenerHandle = null;
+    appStateListenerHandle = null;
+    for (const handle of handles) {
+      try {
+        await handle?.remove();
+      } catch {
+        // The listener is already gone.
+      }
+    }
   };
 
   const setupListeners = async (): Promise<void> => {
@@ -137,6 +158,10 @@ export function useVolumePageTurn(options: UseVolumePageTurnOptions) {
       });
     } catch {
       // Non-native fallback
+    }
+    if (isUnmounted) {
+      await removeListeners();
+      return;
     }
 
     // 2. Listen to custom DOM events (dispatched by native bridge triggerWindowJSEvent)
@@ -166,6 +191,7 @@ export function useVolumePageTurn(options: UseVolumePageTurnOptions) {
     } catch {
       // App listener not available in plain browser
     }
+    if (isUnmounted) await removeListeners();
   };
 
   if (typeof window !== 'undefined') {
@@ -181,32 +207,10 @@ export function useVolumePageTurn(options: UseVolumePageTurnOptions) {
   );
 
   onUnmounted(async () => {
+    isUnmounted = true;
     // Ensure hardware buttons are restored immediately on unmount
     await setNativeInterception(false);
-
-    if (pluginListenerHandle) {
-      try {
-        await pluginListenerHandle.remove();
-      } catch {}
-      pluginListenerHandle = null;
-    }
-
-    if (appStateListenerHandle) {
-      try {
-        await appStateListenerHandle.remove();
-      } catch {}
-      appStateListenerHandle = null;
-    }
-
-    if (iframeObserver) {
-      iframeObserver.disconnect();
-      iframeObserver = null;
-    }
-
-    if (typeof window !== 'undefined') {
-      window.removeEventListener('volumeButtonPressed', handleWindowCustomEvent);
-      window.removeEventListener('keydown', handleKeydown, true);
-    }
+    await removeListeners();
   });
 
   return {

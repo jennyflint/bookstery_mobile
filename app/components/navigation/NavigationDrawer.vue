@@ -149,7 +149,7 @@ const handleConfirmDelete = async (id: number): Promise<void> => {
         >
           <div class="flex items-center gap-2.5">
             <img
-              src="/logo.png"
+              src="/img/logo-192.webp"
               alt="Bookstery"
               class="h-8 w-8 object-contain"
             />

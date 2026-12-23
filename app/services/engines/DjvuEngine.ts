@@ -11,10 +11,13 @@ import type { DjVuDocumentProxy, DjVuPageProxy, DjVuTextZone } from '~/types/djv
 import { BaseEngine } from './BaseEngine';
 import { buildPagesRecap } from './bookText';
 import { isDjVuBuffer, parseDjVuDocument } from './DjvuParser';
+import { findSlotIndexAt } from './pageSlots';
 
 const MAX_CANVAS_PIXELS = 16_000_000;
 const CACHE_WINDOW_RADIUS = 5;
 const RESIZE_DEBOUNCE_MS = 150;
+/** A longer smooth scroll would decode every page on its way, which takes seconds. */
+const MAX_SMOOTH_SCROLL_PAGES = 2;
 
 function isDarkColor(hexOrRgb: string): boolean {
   if (!hexOrRgb) return false;
@@ -44,7 +47,13 @@ export class DjvuEngine extends BaseEngine {
   private scrollContainer: HTMLElement | null = null;
   private buttonsContainer: HTMLElement | null = null;
   private pageObserver: IntersectionObserver | null = null;
+  private pageSlots: HTMLElement[] = [];
   private renderedPages = new Set<number>();
+  /** Pages on the screen or right next to it. */
+  private nearbyPages = new Set<number>();
+  private scrollFrame: number | null = null;
+  /** Changes with every page turn, so that the previous page is not decoded in vain. */
+  private renderGeneration: number = 0;
   private pageCache = new Map<number, PageCacheEntry>();
   private pageTextMap = new Map<number, string>();
   private currentColors: { bg: string; text: string } | null = null;
@@ -76,7 +85,10 @@ export class DjvuEngine extends BaseEngine {
       throw new Error('Invalid or corrupted DjVu file');
     }
 
-    this.doc = await parseDjVuDocument(rawBytes);
+    const doc = await parseDjVuDocument(rawBytes);
+    // The reader was closed in the meantime.
+    if (this.container !== container) return;
+    this.doc = doc;
     this.totalPagesCount = Math.max(1, this.doc.getPagesQuantity());
     this.pageSizes = this.doc.getPagesSizes?.() || [];
 
@@ -92,6 +104,7 @@ export class DjvuEngine extends BaseEngine {
     } else {
       await this.initButtonsMode();
     }
+    if (this.container !== container) return;
 
     this.updateLocation();
     this.setupResizeObserver();
@@ -161,6 +174,8 @@ export class DjvuEngine extends BaseEngine {
     this.scrollContainer = scroll;
     this.container.appendChild(scroll);
 
+    this.pageSlots = [];
+    this.nearbyPages.clear();
     const containerWidth = Math.max(280, scroll.clientWidth || 360);
 
     for (let pageNum = 1; pageNum <= this.totalPagesCount; pageNum++) {
@@ -186,6 +201,7 @@ export class DjvuEngine extends BaseEngine {
       slot.appendChild(placeholder);
 
       scroll.appendChild(slot);
+      this.pageSlots.push(slot);
     }
 
     this.setupIntersectionObserver();
@@ -208,7 +224,10 @@ export class DjvuEngine extends BaseEngine {
           const slot = entry.target as HTMLElement;
           const pageNum = parseInt(slot.dataset.pageNumber || '1', 10);
           if (entry.isIntersecting) {
+            this.nearbyPages.add(pageNum);
             void this.renderPageSlot(pageNum, slot);
+          } else {
+            this.nearbyPages.delete(pageNum);
           }
         });
       },
@@ -219,44 +238,37 @@ export class DjvuEngine extends BaseEngine {
       },
     );
 
-    const slots = this.scrollContainer.querySelectorAll<HTMLElement>('.djvu-page-slot');
-    slots.forEach((slot) => this.pageObserver?.observe(slot));
+    this.pageSlots.forEach((slot) => this.pageObserver?.observe(slot));
   }
 
   private handleScroll = (): void => {
+    if (this.scrollFrame !== null) return;
+    this.scrollFrame = requestAnimationFrame(() => {
+      this.scrollFrame = null;
+      this.updateCurrentPage();
+    });
+  };
+
+  private updateCurrentPage(): void {
     if (!this.scrollContainer || this.isProgrammaticScroll) return;
-
-    const slots = Array.from(this.scrollContainer.querySelectorAll<HTMLElement>('.djvu-page-slot'));
-    const containerTop = this.scrollContainer.scrollTop;
-    const containerMid = containerTop + this.scrollContainer.clientHeight / 2;
-
-    let closestPage = this.currentPageNumber;
-    let minDistance = Infinity;
-
-    for (const slot of slots) {
-      const slotTop = slot.offsetTop;
-      const slotMid = slotTop + slot.offsetHeight / 2;
-      const dist = Math.abs(containerMid - slotMid);
-      if (dist < minDistance) {
-        minDistance = dist;
-        closestPage = parseInt(slot.dataset.pageNumber || '1', 10);
-      }
-    }
-
-    if (closestPage !== this.currentPageNumber) {
-      this.currentPageNumber = closestPage;
-      this.evictOutsideWindow(this.currentPageNumber);
+    const middle = this.scrollContainer.scrollTop + this.scrollContainer.clientHeight / 2;
+    const page = findSlotIndexAt(this.pageSlots, middle) + 1;
+    if (page > 0 && page !== this.currentPageNumber) {
+      this.currentPageNumber = page;
+      this.evictOutsideWindow(page);
       this.updateLocation();
     }
-  };
+  }
 
   private async renderPageSlot(pageNum: number, slot: HTMLElement): Promise<void> {
     if (this.renderedPages.has(pageNum)) return;
     this.renderedPages.add(pageNum);
 
+    let isShown = false;
     try {
       const pageProxy = await this.doc?.getPage(pageNum);
-      if (!pageProxy) return;
+      // Decoding blocks the app for a moment: skip a page that was only scrolled past.
+      if (!pageProxy || !this.nearbyPages.has(pageNum) || !slot.isConnected) return;
 
       const width = pageProxy.getWidth();
       const height = pageProxy.getHeight();
@@ -329,8 +341,12 @@ export class DjvuEngine extends BaseEngine {
       });
 
       this.restoreHighlightsForPage(pageNum, slot);
+      isShown = true;
     } catch (err) {
       console.error(`Failed to render DjVu page ${pageNum}:`, err);
+    } finally {
+      // Try again when the page comes back to the screen.
+      if (!isShown) this.renderedPages.delete(pageNum);
     }
   }
 
@@ -397,9 +413,7 @@ export class DjvuEngine extends BaseEngine {
           this.pageCache.delete(pageNum);
           this.renderedPages.delete(pageNum);
 
-          const slot = this.scrollContainer?.querySelector<HTMLElement>(
-            `.djvu-page-slot[data-page-number="${pageNum}"]`,
-          );
+          const slot = this.pageSlots[pageNum - 1];
           if (slot) {
             slot.innerHTML = '';
             const placeholder = document.createElement('div');
@@ -429,6 +443,8 @@ export class DjvuEngine extends BaseEngine {
 
   private async renderButtonsPage(pageNum: number): Promise<void> {
     if (!this.buttonsContainer || !this.doc) return;
+    const generation = ++this.renderGeneration;
+    this.releasePages();
     this.buttonsContainer.innerHTML = '';
 
     const wrapper = document.createElement('div');
@@ -438,6 +454,7 @@ export class DjvuEngine extends BaseEngine {
 
     try {
       const pageProxy = await this.doc.getPage(pageNum);
+      if (generation !== this.renderGeneration || !this.buttonsContainer) return;
       const width = pageProxy.getWidth();
       const height = pageProxy.getHeight();
       if (width <= 0 || height <= 0) return;
@@ -522,11 +539,16 @@ export class DjvuEngine extends BaseEngine {
       return;
     }
 
+    const distance = Math.abs(targetPage - this.currentPageNumber);
+    if (this.paginationMode !== 'scroll' && distance === 0 && this.pageCache.has(targetPage)) {
+      return;
+    }
     this.currentPageNumber = targetPage;
     this.updateLocation();
 
     if (this.paginationMode === 'scroll') {
-      this.scrollToPage(targetPage, 'smooth');
+      this.evictOutsideWindow(targetPage);
+      this.scrollToPage(targetPage, distance > MAX_SMOOTH_SCROLL_PAGES ? 'auto' : 'smooth');
     } else {
       await this.renderButtonsPage(targetPage);
     }
@@ -560,9 +582,7 @@ export class DjvuEngine extends BaseEngine {
 
   private scrollToPage(pageNum: number, behavior: ScrollBehavior = 'smooth'): void {
     if (!this.scrollContainer) return;
-    const slot = this.scrollContainer.querySelector<HTMLElement>(
-      `.djvu-page-slot[data-page-number="${pageNum}"]`,
-    );
+    const slot = this.pageSlots[pageNum - 1];
     if (slot) {
       this.isProgrammaticScroll = true;
       slot.scrollIntoView({ behavior, block: 'start' });
@@ -627,6 +647,8 @@ export class DjvuEngine extends BaseEngine {
   }
 
   override resetZoom(): void {
+    // Called before every page turn: without a zoom there is nothing to draw again.
+    if (this.zoomScale === 1.0) return;
     this.zoomScale = 1.0;
     if (this.paginationMode !== 'scroll') {
       void this.renderButtonsPage(this.currentPageNumber);
@@ -814,12 +836,7 @@ export class DjvuEngine extends BaseEngine {
     if (!this.container || !this.doc) return;
     this.zoomScale = 1.0;
     (this.container as ZoomableContainerElement).__onEngineResetZoom?.();
-    this.pageCache.forEach((entry) => {
-      entry.canvas.width = 0;
-      entry.canvas.height = 0;
-    });
-    this.pageCache.clear();
-    this.renderedPages.clear();
+    this.releasePages();
 
     if (this.paginationMode === 'scroll') {
       await this.renderScrollMode();
@@ -840,7 +857,17 @@ export class DjvuEngine extends BaseEngine {
     this.disconnectResizeObserver();
     this.cleanup();
     this.unbindZoomableInterface();
+    this.doc = null;
     super.destroy();
+  }
+
+  private releasePages(): void {
+    this.pageCache.forEach((entry) => {
+      entry.canvas.width = 0;
+      entry.canvas.height = 0;
+    });
+    this.pageCache.clear();
+    this.renderedPages.clear();
   }
 
   private cleanup(): void {
@@ -852,13 +879,15 @@ export class DjvuEngine extends BaseEngine {
       this.scrollContainer = null;
     }
     this.buttonsContainer = null;
+    if (this.scrollFrame !== null) {
+      cancelAnimationFrame(this.scrollFrame);
+      this.scrollFrame = null;
+    }
 
-    this.pageCache.forEach((entry) => {
-      entry.canvas.width = 0;
-      entry.canvas.height = 0;
-    });
-    this.pageCache.clear();
-    this.renderedPages.clear();
+    this.renderGeneration++;
+    this.pageSlots = [];
+    this.nearbyPages.clear();
+    this.releasePages();
     this.pageTextMap.clear();
   }
 }

@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia';
 import { GoogleAuthService } from '../services/auth/GoogleAuthService';
+import { BackendAuthService } from '../services/backend/BackendAuthService';
 import { SqliteService } from '../services/database/SqliteService';
 import { GoogleDriveFolderService } from '../services/drive/GoogleDriveFolderService';
 import { useSyncStore } from './syncStore';
@@ -60,6 +61,8 @@ export const useAuthStore = defineStore('auth', {
       try {
         const authService = GoogleAuthService.getInstance();
         await authService.signOut();
+        // Local tokens are dropped at once; the server part must not delay the sign-out.
+        void BackendAuthService.getInstance().signOut();
         // The Drive folder belongs to the account that just signed out.
         GoogleDriveFolderService.getInstance().clearFolderCache();
         this.user = null;

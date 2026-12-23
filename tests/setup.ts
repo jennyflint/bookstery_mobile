@@ -43,6 +43,7 @@ vi.mock('@capacitor/network', () => ({
 vi.mock('@capacitor/filesystem', () => ({
   Filesystem: mockFilesystem,
   Directory: mockFilesystem.Directory,
+  Encoding: mockFilesystem.Encoding,
 }));
 
 vi.mock('@capacitor/clipboard', () => ({

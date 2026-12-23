@@ -10,6 +10,8 @@ export interface MobiHeaderInfo {
   exthFlags: number;
   kf8BoundaryIndex?: number;
   extraDataFlags?: number;
+  /** KF8 only: record with the table of the text parts (HTML, styles, SVG images). */
+  fdstIndex?: number;
 }
 
 export interface MobiExthMetadata {
@@ -24,7 +26,4 @@ export interface MobiExthMetadata {
 export interface MobiParsedDocument {
   metadata: MobiExthMetadata;
   htmlContent: string;
-  chapters: Array<{ id: string; title: string; locator: string }>;
-  images: Map<number, string>;
-  coverDataUrl: string | null;
 }

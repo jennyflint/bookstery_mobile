@@ -9,6 +9,8 @@ import {
   renderInlineNotes,
 } from './inlineNotes';
 import type { InlineNoteAnchor } from './inlineNotes';
+import { readCachedLocations, writeCachedLocations } from './epubLocationCache';
+import { findSpokenBlock } from './spokenText';
 import {
   SELECTION_SETTLE_MS,
   extractContextSentence,
@@ -25,6 +27,16 @@ import type {
   ReaderPaginationMode,
   ZoomableContainerElement,
 } from '../../types';
+
+/** Characters in one page position. */
+const LOCATION_CHARS = 1024;
+/** Pause between chapters while page positions are being found, so that the app stays responsive. */
+const LOCATION_PAUSE_MS = 25;
+
+/** Longest wait for epubjs to report the new position after a page turn. */
+const RELOCATION_TIMEOUT_MS = 400;
+
+const TEXT_BLOCKS = 'p, li, h1, h2, h3, h4, h5, h6, blockquote, pre, td, th, dt, dd, div';
 
 export class EpubEngine extends BaseEngine {
   protected override paginationMode: ReaderPaginationMode = 'scroll';
@@ -44,6 +56,13 @@ export class EpubEngine extends BaseEngine {
   public onCenterTap?: () => void;
   /** Colour of every highlight mark added to the rendition, by CFI. */
   private renderedHighlightColors = new Map<string, string>();
+  /** True once the page positions of the whole book are known. */
+  private hasLocations: boolean = false;
+  /** Block that is being read aloud. */
+  private ttsBlock: HTMLElement | null = null;
+  /** Scroll mode: spine index of the section that is being read aloud to its end. */
+  private ttsSection: number | null = null;
+  private onRelocated: (() => void) | null = null;
 
   override setHighlights(
     highlights: HighlightRecord[],
@@ -405,7 +424,10 @@ export class EpubEngine extends BaseEngine {
     this.rendition.on('relocated', (location: Location) => {
       this.clearSelection();
       this.updatePaginationFromLocation(location);
+      this.onRelocated?.();
     });
+
+    this.rendition.on('attached', () => this.applyScrollContainerStyles());
 
     this.rendition.on('rendered', () => {
       this.applyScrollContainerStyles();
@@ -444,14 +466,24 @@ export class EpubEngine extends BaseEngine {
       } catch {}
     }
 
-    const totalLocations = this.book?.locations?.length?.() || 0;
+    const totalLocations = this.hasLocations ? this.book?.locations?.length?.() || 0 : 0;
+    const sectionCount = (this.book?.spine as unknown as { length?: number } | undefined)?.length;
+    const sectionIndex = location?.start?.index;
 
     if (totalLocations > 0 && this.currentCfi) {
       const locIndex = (this.book?.locations?.locationFromCfi(this.currentCfi) as unknown) as number;
       this.totalPages = totalLocations;
       this.currentPage = typeof locIndex === 'number' && locIndex >= 0 ? Math.min(totalLocations, locIndex + 1) : 1;
-      const pct = location?.start?.percentage ?? this.book?.locations?.percentageFromCfi(this.currentCfi) ?? 0;
+      const pct = this.book?.locations?.percentageFromCfi(this.currentCfi) ?? 0;
       this.currentPercentage = Number((Math.min(1, Math.max(0, pct)) * 100).toFixed(2));
+    } else if (typeof sectionIndex === 'number' && sectionCount) {
+      // The pages are not counted yet: use chapters, never a position inside one chapter.
+      const { page = 1, total = 1 } = location?.start?.displayed ?? {};
+      const inSection = total > 0 ? Math.max(0, page - 1) / total : 0;
+      this.currentPage = Math.min(sectionCount, sectionIndex + 1);
+      this.totalPages = sectionCount;
+      const ratio = Math.min(1, (sectionIndex + inSection) / sectionCount);
+      this.currentPercentage = Number((ratio * 100).toFixed(2));
     } else if (location?.start?.displayed) {
       this.currentPage = Math.max(1, location.start.displayed.page || 1);
       this.totalPages = Math.max(1, location.start.displayed.total || 1);
@@ -485,9 +517,21 @@ export class EpubEngine extends BaseEngine {
     this.currentChapterTitle = null;
     this.location = this.getCurrentLocation();
 
-    const bookData = data instanceof Uint8Array ? data.buffer : data;
-    this.book = ePub(bookData as string | ArrayBuffer);
-    await this.book.ready;
+    this.hasLocations = false;
+    this.clearTtsHighlight();
+
+    // A Uint8Array may be a view into a larger buffer: pass exactly its bytes.
+    const isView = data instanceof Uint8Array && data.byteLength !== data.buffer.byteLength;
+    const bookData = data instanceof Uint8Array ? (isView ? data.slice() : data).buffer : data;
+    const book = ePub(bookData as string | ArrayBuffer);
+    this.book = book;
+    await book.ready;
+    // The reader was closed in the meantime.
+    if (this.book !== book) return;
+
+    const byteLength = typeof data === 'string' ? data.length : data.byteLength;
+    await this.loadCachedLocations(book, byteLength);
+    if (this.book !== book) return;
 
     this.renderedHighlightColors.clear();
     this.rendition =
@@ -512,21 +556,16 @@ export class EpubEngine extends BaseEngine {
 
     this.attachRenditionListeners();
 
-    try {
-      await this.book.locations.generate(1024);
-      if (this.rendition.location) {
-        this.updatePaginationFromLocation(this.rendition.location);
-      }
-    } catch {
-    }
-
     const validLocator = this.isValidEpubLocator(initialLocator) ? initialLocator : undefined;
 
     if (validLocator) {
       this.currentCfi = validLocator;
-      await this.rendition.display(validLocator);
-    } else {
-      await this.rendition.display();
+    }
+    await this.displayAt(validLocator);
+    if (this.book !== book) return;
+
+    if (!this.hasLocations) {
+      void this.generateLocations(book, byteLength);
     }
 
     if (this.rendition.location) {
@@ -556,6 +595,38 @@ export class EpubEngine extends BaseEngine {
     this.applyScrollContainerStyles();
   }
 
+  private bookIdentifier(book: Book): string {
+    return book.packaging?.metadata?.identifier || 'book';
+  }
+
+  private async loadCachedLocations(book: Book, byteLength: number): Promise<void> {
+    const cached = await readCachedLocations(this.bookIdentifier(book), byteLength);
+    if (!cached || this.book !== book) return;
+    try {
+      this.hasLocations = book.locations.load(cached).length > 0;
+    } catch (err: unknown) {
+      console.warn('[EpubEngine] Saved page positions are damaged:', err);
+    }
+  }
+
+  /** Counts the pages in the background: the book is already open and can be read. */
+  private async generateLocations(book: Book, byteLength: number): Promise<void> {
+    try {
+      (book.locations as unknown as { pause: number }).pause = LOCATION_PAUSE_MS;
+      await book.locations.generate(LOCATION_CHARS);
+      if (this.book !== book) return;
+      this.hasLocations = true;
+      if (this.rendition?.location) {
+        this.updatePaginationFromLocation(this.rendition.location);
+      }
+      await writeCachedLocations(this.bookIdentifier(book), byteLength, book.locations.save());
+    } catch (err: unknown) {
+      if (this.book === book) {
+        console.warn('[EpubEngine] Failed to count the pages:', err);
+      }
+    }
+  }
+
   async goTo(locator: string): Promise<void> {
     if (!this.rendition) {
       return;
@@ -564,13 +635,19 @@ export class EpubEngine extends BaseEngine {
       const trimmed = locator.trim();
       if (/^\d+$/.test(trimmed)) {
         const pageNum = parseInt(trimmed, 10);
+        if (!this.hasLocations) {
+          // Pages are chapters until the real ones are counted.
+          const section = this.book?.spine?.get(pageNum - 1);
+          if (section) await this.displayAt(section.href);
+          return;
+        }
         if (this.book?.locations && this.book.locations.length()) {
           const locIndex = Math.max(0, pageNum - 1);
           const targetCfi = this.book.locations.cfiFromLocation(locIndex);
           if (targetCfi && typeof targetCfi === 'string' && targetCfi !== '-1') {
-            await this.rendition.display(targetCfi);
+            await this.displayAt(targetCfi);
             this.currentCfi = targetCfi;
-            if (this.rendition.location) {
+            if (this.rendition?.location) {
               this.updatePaginationFromLocation(this.rendition.location);
             } else {
               this.location = this.getCurrentLocation();
@@ -581,9 +658,11 @@ export class EpubEngine extends BaseEngine {
       }
 
       if (this.isValidEpubLocator(locator)) {
-        await this.rendition.display(locator);
+        // The reader asks for the saved position again after the book is opened at it.
+        if (locator === this.rendition.location?.start?.cfi) return;
+        await this.displayAt(locator);
         this.currentCfi = locator;
-        if (this.rendition.location) {
+        if (this.rendition?.location) {
           this.updatePaginationFromLocation(this.rendition.location);
         } else {
           this.location = this.getCurrentLocation();
@@ -596,6 +675,9 @@ export class EpubEngine extends BaseEngine {
     if (!this.container) return;
     const epubContainer = this.container.querySelector('.epub-container') as HTMLElement | null;
     if (epubContainer) {
+      // epubjs corrects the scroll position itself when it adds or removes chapters above. With
+      // the same correction by the browser, a jump to a chapter would end far from its start.
+      epubContainer.style.setProperty('overflow-anchor', 'none');
       if (this.paginationMode === 'scroll') {
         epubContainer.style.setProperty('overflow-y', 'auto', 'important');
         epubContainer.style.setProperty('-webkit-overflow-scrolling', 'touch');
@@ -607,7 +689,53 @@ export class EpubEngine extends BaseEngine {
     }
   }
 
+  /** Turns the page and waits until its position is known: epubjs reports it a frame later. */
+  private async relocate(move: () => Promise<void> | undefined): Promise<void> {
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    const relocated = new Promise<void>((resolve) => {
+      this.onRelocated = resolve;
+      timeout = setTimeout(resolve, RELOCATION_TIMEOUT_MS);
+    });
+    try {
+      await move();
+      await relocated;
+    } finally {
+      clearTimeout(timeout);
+      this.onRelocated = null;
+    }
+  }
+
+  /** Shows a CFI, a chapter or the start of the book, and waits until the position is known. */
+  private async displayAt(target?: string): Promise<void> {
+    const display = (): Promise<void> | undefined =>
+      target ? this.rendition?.display(target) : this.rendition?.display();
+    await this.relocate(display);
+    // Scroll mode: the font size and the chapters around change the layout after the first jump.
+    const isExact = this.rendition?.location?.start?.cfi === target;
+    if (this.paginationMode === 'scroll' && target?.startsWith('epubcfi(') && !isExact) {
+      await this.relocate(display);
+    }
+  }
+
+  /** Opens the section after the one that was read aloud, unless it was the last one. */
+  private async showSectionAfter(index: number): Promise<void> {
+    for (let i = index + 1; ; i++) {
+      const section = this.book?.spine?.get(i);
+      if (!section) return;
+      if (section.linear !== false) {
+        await this.displayAt(section.href);
+        return;
+      }
+    }
+  }
+
   async next(): Promise<void> {
+    if (this.paginationMode === 'scroll' && this.ttsSection !== null) {
+      const section = this.ttsSection;
+      this.ttsSection = null;
+      await this.showSectionAfter(section);
+      return;
+    }
     if (this.paginationMode === 'scroll') {
       const scrollEl = (this.container?.querySelector('.epub-container') || this.container) as HTMLElement | null;
       if (scrollEl && scrollEl.clientHeight > 0 && scrollEl.scrollHeight > scrollEl.clientHeight) {
@@ -623,7 +751,7 @@ export class EpubEngine extends BaseEngine {
     }
 
     if (this.rendition) {
-      await this.rendition.next();
+      await this.relocate(() => this.rendition?.next());
     }
   }
 
@@ -643,7 +771,7 @@ export class EpubEngine extends BaseEngine {
     }
 
     if (this.rendition) {
-      await this.rendition.prev();
+      await this.relocate(() => this.rendition?.prev());
     }
   }
 
@@ -687,12 +815,8 @@ export class EpubEngine extends BaseEngine {
         this.applyTheme(this.currentColors);
       }
       this.attachRenditionListeners();
-      if (currentLoc && this.isValidEpubLocator(currentLoc)) {
-        await this.rendition.display(currentLoc);
-      } else {
-        await this.rendition.display();
-      }
-      if (this.rendition.location) {
+      await this.displayAt(this.isValidEpubLocator(currentLoc) ? currentLoc : undefined);
+      if (this.rendition?.location) {
         this.updatePaginationFromLocation(this.rendition.location);
       }
       this.applyScrollContainerStyles();
@@ -773,8 +897,7 @@ export class EpubEngine extends BaseEngine {
   private injectFontSizeStyles(size: number): void {
     if (!this.rendition) return;
     try {
-      const contents = (this.rendition as any).getContents?.() || [];
-      for (const content of contents) {
+      for (const content of this.getContentsList()) {
         if (content.document) {
           this.injectFontSizeToDoc(content.document, size);
         }
@@ -815,12 +938,25 @@ export class EpubEngine extends BaseEngine {
     }
   }
 
+  /**
+   * Text to read aloud. Pages: the visible one. Scroll mode: from the top of the screen to the end
+   * of the section, after which `next()` opens the following section.
+   */
   getCurrentPageText(): string {
     if (!this.rendition) return '';
     try {
-      const contents = (this.rendition as any).getContents?.() || [];
+      const isScroll = this.paginationMode === 'scroll';
+      const text = this.readVisibleRange('page', isScroll ? 'section' : 'page');
+      if (text) {
+        const start = this.rendition.location.start;
+        const node = this.rendition.getRange(start.cfi).startContainer;
+        const element = node.nodeType === Node.ELEMENT_NODE ? (node as Element) : node.parentElement;
+        this.ttsBlock = element?.closest<HTMLElement>(TEXT_BLOCKS) ?? null;
+        this.ttsSection = isScroll ? start.index : null;
+        return text;
+      }
       const texts: string[] = [];
-      for (const content of contents) {
+      for (const content of this.getContentsList()) {
         const body = content.document?.body;
         if (body) {
           const text = body.innerText || body.textContent || '';
@@ -838,7 +974,7 @@ export class EpubEngine extends BaseEngine {
 
   getVisibleText(): string {
     try {
-      return this.readToVisibleEnd('page');
+      return this.readVisibleRange('page', 'page');
     } catch (err) {
       console.warn('[EpubEngine] Failed to extract visible text:', err);
       return '';
@@ -851,7 +987,7 @@ export class EpubEngine extends BaseEngine {
     return buildChapterRecap(this.sectionsBefore(index), () => {
       let text = '';
       try {
-        text = this.readToVisibleEnd('section');
+        text = this.readVisibleRange('section', 'page');
       } catch (err) {
         console.warn('[EpubEngine] Failed to extract chapter text:', err);
       }
@@ -859,8 +995,8 @@ export class EpubEngine extends BaseEngine {
     });
   }
 
-  /** Text from the top of the screen, or from the start of its section, to the end of the screen. */
-  private readToVisibleEnd(from: 'page' | 'section'): string {
+  /** Text of the section at the top of the screen; either end is the screen's or the section's. */
+  private readVisibleRange(from: 'page' | 'section', to: 'page' | 'section'): string {
     const location = this.rendition?.location;
     if (!this.rendition || !location?.start?.cfi) return '';
 
@@ -868,7 +1004,7 @@ export class EpubEngine extends BaseEngine {
     const start: Range | undefined = this.rendition.getRange(location.start.cfi);
     const body = start?.startContainer.ownerDocument?.body;
     if (!start || !body) return '';
-    const end: Range | undefined = location.end?.cfi
+    const end: Range | undefined = to === 'page' && location.end?.cfi
       ? this.rendition.getRange(location.end.cfi)
       : undefined;
     const endBody = end?.endContainer.ownerDocument?.body;
@@ -909,64 +1045,57 @@ export class EpubEngine extends BaseEngine {
   }
 
   highlightTtsSentence(sentenceText: string, _sentenceIndex: number): void {
-    this.clearTtsHighlight();
-    if (!this.rendition || !sentenceText) return;
+    this.removeTtsMarks();
+    // Only the innermost blocks: a wrapper of the whole chapter contains every sentence too.
+    const blocks = this.getContentsList()
+      .flatMap(({ document: doc }) =>
+        Array.from(doc?.body?.querySelectorAll<HTMLElement>(TEXT_BLOCKS) ?? []),
+      )
+      .filter((block) => !block.querySelector(TEXT_BLOCKS));
+    const from = this.ttsBlock ? Math.max(0, blocks.indexOf(this.ttsBlock)) : 0;
+    const index = findSpokenBlock(blocks, sentenceText, from);
+    const block = index === null ? null : blocks[index];
+    if (!block) return;
 
-    try {
-      const contents = (this.rendition as any).getContents?.() || [];
-      const cleanTarget = sentenceText.trim().toLowerCase();
-      const targetWords = cleanTarget
-        .split(/\s+/)
-        .map((w) => w.replace(/[.,!?;:«»""''()]/g, ''))
-        .filter((w) => w.length > 2);
+    this.ttsBlock = block;
+    this.addTtsStyle(block.ownerDocument);
+    block.classList.add('tts-active-span');
+    if (this.paginationMode === 'scroll') {
+      // A page is already on the screen; scrolling would shift its columns.
+      block.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+  }
 
-      for (const content of contents) {
-        const doc: Document | undefined = content.document;
-        if (!doc || !doc.body) continue;
-
-        if (!doc.getElementById('tts-highlight-style')) {
-          const style = doc.createElement('style');
-          style.id = 'tts-highlight-style';
-          style.textContent = `
-            .tts-active-span {
-              background-color: rgba(250, 204, 21, 0.35) !important;
-              border-radius: 2px !important;
-            }
-          `;
-          doc.head.appendChild(style);
-        }
-
-        const elements = Array.from(doc.body.querySelectorAll<HTMLElement>('p, span, div, li, h1, h2, h3, h4, h5, h6'));
-        for (const el of elements) {
-          const elText = (el.textContent || '').toLowerCase();
-          if (elText.includes(cleanTarget) || (targetWords.length > 0 && targetWords.every((w) => elText.includes(w)))) {
-            el.classList.add('tts-active-span');
-            el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-            return;
-          }
-        }
+  private addTtsStyle(doc: Document): void {
+    if (doc.getElementById('tts-highlight-style')) return;
+    const style = doc.createElement('style');
+    style.id = 'tts-highlight-style';
+    style.textContent = `
+      .tts-active-span {
+        background-color: rgba(250, 204, 21, 0.35) !important;
+        border-radius: 2px !important;
       }
-    } catch (err) {
-      console.warn('[EpubEngine] Failed to highlight TTS sentence:', err);
+    `;
+    doc.head.appendChild(style);
+  }
+
+  private removeTtsMarks(): void {
+    for (const { document: doc } of this.getContentsList()) {
+      doc?.querySelectorAll('.tts-active-span').forEach((element) => {
+        element.classList.remove('tts-active-span');
+      });
     }
   }
 
   clearTtsHighlight(): void {
-    if (!this.rendition) return;
-    try {
-      const contents = (this.rendition as any).getContents?.() || [];
-      for (const content of contents) {
-        const doc = content.document;
-        if (doc) {
-          const highlighted = doc.querySelectorAll('.tts-active-span');
-          highlighted.forEach((el: Element) => el.classList.remove('tts-active-span'));
-        }
-      }
-    } catch {}
+    this.removeTtsMarks();
+    this.ttsBlock = null;
+    this.ttsSection = null;
   }
 
   override destroy(): void {
     this.clearTtsHighlight();
+    this.hasLocations = false;
     if (this.rendition) {
       try {
         this.rendition.destroy();

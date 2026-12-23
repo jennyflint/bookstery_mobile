@@ -3,7 +3,6 @@ import { NotesExportService } from '../../../app/services/export/NotesExportServ
 import { BookRepository } from '../../../app/services/database/BookRepository';
 import { HighlightRepository } from '../../../app/services/database/HighlightRepository';
 import { SqliteService } from '../../../app/services/database/SqliteService';
-import { Filesystem, Directory } from '@capacitor/filesystem';
 import type { BookRecord, CreateHighlightInput } from '../../../app/types';
 
 describe('NotesExportService', () => {
@@ -141,18 +140,5 @@ describe('NotesExportService', () => {
     await expect(exportService.exportBookNotes('missing-book-id', 'md')).rejects.toThrow(
       'Book not found',
     );
-  });
-
-  it('should write exported file to Filesystem Cache directory', async () => {
-    const result = await exportService.saveExportFileToCache('book-export-1', 'md');
-
-    expect(Filesystem.writeFile).toHaveBeenCalledWith(
-      expect.objectContaining({
-        path: expect.stringContaining('meditations_notes.md'),
-        directory: Directory.Cache,
-      }),
-    );
-    expect(result.fileName).toBe('meditations_notes.md');
-    expect(result.content).toContain('title: "Meditations"');
   });
 });

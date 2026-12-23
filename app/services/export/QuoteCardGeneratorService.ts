@@ -1,5 +1,6 @@
-import { Directory, Filesystem } from '@capacitor/filesystem';
+import { saveExportedFile, shareExportedFile, toExportFileName } from './ExportFileService';
 import type {
+  ExportedDocumentPayload,
   QuoteCardOptions,
   QuoteCardTheme,
   QuoteCardThemeColors,
@@ -330,99 +331,26 @@ export class QuoteCardGeneratorService {
     return canvas.toDataURL('image/png', 0.95);
   }
 
-  async generateBlob(options: QuoteCardOptions): Promise<Blob> {
-    const canvas = await this.generateCanvas(options);
-    return new Promise((resolve, reject) => {
-      canvas.toBlob((blob) => {
-        if (blob) {
-          resolve(blob);
-        } else {
-          reject(new Error('Failed to generate PNG blob from canvas'));
-        }
-      }, 'image/png', 0.95);
+  /** Saves the card to the gallery. */
+  async saveToDevice(options: QuoteCardOptions): Promise<void> {
+    await saveExportedFile(await this.createCardFile(options));
+  }
+
+  /** Returns false when the user closed the share dialog. */
+  async shareQuoteCard(options: QuoteCardOptions): Promise<boolean> {
+    return shareExportedFile(await this.createCardFile(options), {
+      title: `Quote from ${options.bookTitle}`,
+      text: `“${options.quoteText}” — ${options.bookTitle}`,
     });
   }
 
-  async saveToDevice(options: QuoteCardOptions): Promise<string> {
+  private async createCardFile(options: QuoteCardOptions): Promise<ExportedDocumentPayload> {
     const dataUrl = await this.generateDataUrl(options);
-    const base64Data = dataUrl.replace(/^data:image\/png;base64,/, '');
-
-    const sanitizedTitle = options.bookTitle
-      .toLowerCase()
-      .replace(/[^a-z0-9_-]/g, '_')
-      .replace(/_+/g, '_')
-      .slice(0, 30);
-    const fileName = `quote_${sanitizedTitle}_${Date.now()}.png`;
-    const filePath = `quotes/${fileName}`;
-
-    try {
-      const result = await Filesystem.writeFile({
-        path: filePath,
-        data: base64Data,
-        directory: Directory.Data,
-      });
-      return result.uri;
-    } catch {
-      return filePath;
-    }
-  }
-
-  async shareQuoteCard(options: QuoteCardOptions): Promise<void> {
-    const dataUrl = await this.generateDataUrl(options);
-    const base64Data = dataUrl.replace(/^data:image\/png;base64,/, '');
-
-    const fileName = `quote_${Date.now()}.png`;
-    const filePath = `cache/${fileName}`;
-
-    let shareUri = '';
-    try {
-      const writeResult = await Filesystem.writeFile({
-        path: filePath,
-        data: base64Data,
-        directory: Directory.Cache,
-      });
-      shareUri = writeResult.uri;
-    } catch {
-      shareUri = filePath;
-    }
-
-    const shareTitle = `Quote from ${options.bookTitle}`;
-
-    try {
-      const shareModule = await import('@capacitor/share').catch(() => null);
-      if (shareModule && shareModule.Share) {
-        await shareModule.Share.share({
-          title: shareTitle,
-          text: `“${options.quoteText}” — ${options.bookTitle}`,
-          url: shareUri,
-          dialogTitle: shareTitle,
-        });
-        return;
-      }
-    } catch {}
-
-    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
-      try {
-        const blob = await this.generateBlob(options);
-        const file = new File([blob], fileName, { type: 'image/png' });
-        if (navigator.canShare && navigator.canShare({ files: [file] })) {
-          await navigator.share({
-            title: shareTitle,
-            text: `“${options.quoteText}” — ${options.bookTitle}`,
-            files: [file],
-          });
-          return;
-        }
-      } catch {}
-    }
-
-    if (typeof window !== 'undefined') {
-      const link = document.createElement('a');
-      link.href = dataUrl;
-      link.download = fileName;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-    }
+    return {
+      fileName: `quote_${toExportFileName(options.bookTitle, 30)}_${Date.now()}.png`,
+      mimeType: 'image/png',
+      content: dataUrl.replace(/^data:image\/png;base64,/, ''),
+      isBase64: true,
+    };
   }
 }

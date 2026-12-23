@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { ref, computed } from 'vue';
 import { useLibraryStore } from '../../stores/libraryStore';
+import { useChatBookStore } from '../../stores/chatBookStore';
 import { useCollectionStore } from '../../stores/collectionStore';
 import { useCollectionNavigation } from '../../composables/useCollectionNavigation';
 import type { BookFormat, BookRecord } from '../../types';
 import { useBookSort } from '../../composables/useBookSort';
+import { useIncrementalList } from '../../composables/useIncrementalList';
 import { useAndroidBackButton, BACK_PRIORITY } from '../../composables/useAndroidBackButton';
 import BookCard from './BookCard.vue';
 import BookCardSkeleton from './BookCardSkeleton.vue';
@@ -30,6 +32,7 @@ const emit = defineEmits<{
 const { t, locale } = useI18n();
 const libraryStore = useLibraryStore();
 const collectionStore = useCollectionStore();
+const chatBookStore = useChatBookStore();
 const { activeCollectionId, activeCollectionName, selectCollection } = useCollectionNavigation();
 const bookSort = useBookSort('bookstery_book_sort');
 
@@ -142,11 +145,12 @@ const displayBooks = computed((): BookRecord[] => {
   const sourceBooks =
     activeCollectionId.value === 'all' ? libraryStore.books : collectionStore.currentBooks;
 
+  const query = libraryStore.searchQuery.toLowerCase();
   const filtered = sourceBooks.filter((book) => {
     const matchesQuery =
-      !libraryStore.searchQuery ||
-      book.title.toLowerCase().includes(libraryStore.searchQuery.toLowerCase()) ||
-      (book.author && book.author.toLowerCase().includes(libraryStore.searchQuery.toLowerCase()));
+      !query ||
+      book.title.toLowerCase().includes(query) ||
+      (book.author && book.author.toLowerCase().includes(query));
 
     const matchesFormat =
       libraryStore.formatFilter === 'all' || book.format === libraryStore.formatFilter;
@@ -164,6 +168,12 @@ const pinnedBooks = computed((): BookRecord[] => {
 const unpinnedBooks = computed((): BookRecord[] => {
   return displayBooks.value.filter((b) => b.is_pinned !== 1);
 });
+
+const {
+  visibleItems: visibleBooks,
+  hasMore: hasMoreBooks,
+  sentinel: endOfBooks,
+} = useIncrementalList(unpinnedBooks);
 
 const isGridLoading = computed((): boolean => {
   if (typeof props.isLoading === 'boolean') {
@@ -440,7 +450,7 @@ const isGridLoading = computed((): boolean => {
         class="grid grid-cols-3 gap-x-3 gap-y-5 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6"
       >
         <BookCard
-          v-for="book in unpinnedBooks"
+          v-for="book in visibleBooks"
           :key="book.id"
           :book="book"
           @select="emit('select-book', $event)"
@@ -448,6 +458,12 @@ const isGridLoading = computed((): boolean => {
           @open-menu="handleOpenMenu"
         />
       </div>
+      <div
+        v-if="hasMoreBooks"
+        ref="endOfBooks"
+        data-testid="more-books"
+        class="h-px"
+      ></div>
     </div>
 
     <div
@@ -492,6 +508,7 @@ const isGridLoading = computed((): boolean => {
       @toggle-finished="handleToggleFinished"
       @toggle-pin="handleTogglePin"
       @remove-from-collection="handleRemoveFromCollection"
+      @convert-to-chat="chatBookStore.openDialog"
       @delete-book="handleDelete($event.id)"
     />
 

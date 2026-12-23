@@ -4,18 +4,30 @@ import { EpubEngine } from '../services/engines/EpubEngine';
 import { Fb2Engine } from '../services/engines/Fb2Engine';
 import { MobiEngine } from '../services/engines/MobiEngine';
 import { DjvuEngine } from '../services/engines/DjvuEngine';
-import type { ReaderEngineInterface, BookRecord, ReaderPaginationMode, HighlightRecord } from '../types';
+import type {
+  BookRecord,
+  HighlightRecord,
+  ReaderEngineInterface,
+  ReaderLocation,
+  ReaderPaginationMode,
+} from '../types';
 import { useReaderStore } from '../stores/readerStore';
-import { useLibraryStore } from '../stores/libraryStore';
-import { useBookSync } from './useBookSync';
+import { useReadingProgress } from './useReadingProgress';
 import { useTextSelection } from './useTextSelection';
 
 export function useReader() {
   const activeEngine = shallowRef<ReaderEngineInterface | null>(null);
   const readerStore = useReaderStore();
-  const libraryStore = useLibraryStore();
-  const { queueProgress } = useBookSync();
+  const { startProgress, trackProgress } = useReadingProgress();
   const { clearSelection } = useTextSelection();
+
+  /** Shows a new reading position and saves it. */
+  const showLocation = (location: ReaderLocation): void => {
+    readerStore.updateLocation(location);
+    if (readerStore.currentBook) {
+      trackProgress(readerStore.currentBook.id, location);
+    }
+  };
 
   const createEngine = (format: string): ReaderEngineInterface => {
     switch (format) {
@@ -47,8 +59,9 @@ export function useReader() {
       activeEngine.value = null;
     }
 
+    let engine: ReaderEngineInterface | null = null;
     try {
-      const engine = markRaw(createEngine(book.format));
+      engine = markRaw(createEngine(book.format));
       activeEngine.value = engine;
 
       if (engine.setPaginationMode) {
@@ -64,6 +77,8 @@ export function useReader() {
       }
 
       await engine.init(container, fileData, book.locator);
+      // The book was closed while it was loading.
+      if (activeEngine.value !== engine) return;
 
       if (engine.applyTheme) {
         engine.applyTheme(readerStore.currentThemeColors);
@@ -71,6 +86,7 @@ export function useReader() {
 
       if (book.locator) {
         await engine.goTo(book.locator);
+        if (activeEngine.value !== engine) return;
       }
 
       const initialLoc = engine.getCurrentLocation();
@@ -81,22 +97,11 @@ export function useReader() {
       readerStore.registerTextSource(engine);
 
       // Attach location listener after initial position restoration so start position doesn't overwrite saved locator
-      engine.onLocationChange = (location) => {
-        readerStore.updateLocation(location);
-        if (readerStore.currentBook) {
-          libraryStore.updateProgress(
-            readerStore.currentBook.id,
-            location.locator,
-            location.progressPercentage,
-          );
-          queueProgress(
-            readerStore.currentBook.id,
-            location.locator,
-            location.progressPercentage,
-          );
-        }
-      };
+      startProgress(book.id, initialLoc);
+      engine.onLocationChange = showLocation;
     } catch (err) {
+      // Errors of an engine that was destroyed while loading do not matter.
+      if (engine && activeEngine.value !== engine) return;
       // Do not keep a half-initialised engine around: it holds DOM listeners and timers.
       if (activeEngine.value) {
         try {
@@ -130,58 +135,6 @@ export function useReader() {
     activeEngine.value?.resetZoom?.();
   };
 
-  const nextPage = async (): Promise<void> => {
-    if (!activeEngine.value) return;
-    clearSelection();
-    resetZoom();
-    readerStore.setRendering(true);
-    try {
-      await activeEngine.value.next();
-      const location = activeEngine.value.getCurrentLocation();
-      readerStore.updateLocation(location);
-      if (readerStore.currentBook) {
-        await libraryStore.updateProgress(
-          readerStore.currentBook.id,
-          location.locator,
-          location.progressPercentage,
-        );
-        await queueProgress(
-          readerStore.currentBook.id,
-          location.locator,
-          location.progressPercentage,
-        );
-      }
-    } finally {
-      readerStore.setRendering(false);
-    }
-  };
-
-  const prevPage = async (): Promise<void> => {
-    if (!activeEngine.value) return;
-    clearSelection();
-    resetZoom();
-    readerStore.setRendering(true);
-    try {
-      await activeEngine.value.prev();
-      const location = activeEngine.value.getCurrentLocation();
-      readerStore.updateLocation(location);
-      if (readerStore.currentBook) {
-        await libraryStore.updateProgress(
-          readerStore.currentBook.id,
-          location.locator,
-          location.progressPercentage,
-        );
-        await queueProgress(
-          readerStore.currentBook.id,
-          location.locator,
-          location.progressPercentage,
-        );
-      }
-    } finally {
-      readerStore.setRendering(false);
-    }
-  };
-
   const navigateWithEngine = async (
     navigate: (engine: ReaderEngineInterface) => Promise<void>,
   ): Promise<void> => {
@@ -190,25 +143,18 @@ export function useReader() {
     resetZoom();
     readerStore.setRendering(true);
     try {
-      await navigate(activeEngine.value);
-      const location = activeEngine.value.getCurrentLocation();
-      readerStore.updateLocation(location);
-      if (readerStore.currentBook) {
-        await libraryStore.updateProgress(
-          readerStore.currentBook.id,
-          location.locator,
-          location.progressPercentage,
-        );
-        await queueProgress(
-          readerStore.currentBook.id,
-          location.locator,
-          location.progressPercentage,
-        );
-      }
+      const engine = activeEngine.value;
+      await navigate(engine);
+      // The book may have been closed in the meantime.
+      if (activeEngine.value === engine) showLocation(engine.getCurrentLocation());
     } finally {
       readerStore.setRendering(false);
     }
   };
+
+  const nextPage = (): Promise<void> => navigateWithEngine((engine) => engine.next());
+
+  const prevPage = (): Promise<void> => navigateWithEngine((engine) => engine.prev());
 
   const goToLocator = async (locator: string): Promise<void> => {
     await navigateWithEngine((engine) => engine.goTo(locator));

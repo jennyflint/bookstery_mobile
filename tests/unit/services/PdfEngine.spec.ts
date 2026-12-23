@@ -76,6 +76,48 @@ describe('PdfEngine', () => {
     expect(engine.getCurrentLocation().currentPage).toBe(2);
   });
 
+  it('should free the canvases of pages that are far from the screen in scroll mode', async () => {
+    let report: (entries: Array<{ target: Element; isIntersecting: boolean }>) => void = () => {};
+    vi.stubGlobal(
+      'IntersectionObserver',
+      class {
+        constructor(callback: typeof report) {
+          report = callback;
+        }
+        observe(): void {}
+        disconnect(): void {}
+      },
+    );
+    try {
+      await engine.init(container, new Uint8Array([1, 2, 3]));
+      const slots = Array.from(container.querySelectorAll<HTMLElement>('.pdf-page-slot'));
+      report([
+        { target: slots[7]!, isIntersecting: true },
+        { target: slots[8]!, isIntersecting: true },
+      ]);
+      await vi.waitFor(() => expect(container.querySelectorAll('.pdf-canvas')).toHaveLength(3));
+      const canvas = slots[8]!.querySelector('canvas')!;
+
+      report([{ target: slots[8]!, isIntersecting: false }]);
+      expect(canvas.width).toBe(0);
+      expect(slots[8]!.textContent).toBe('9 / 10');
+      expect(slots[7]!.querySelector('.pdf-canvas')).not.toBeNull();
+
+      report([{ target: slots[8]!, isIntersecting: true }]);
+      await vi.waitFor(() => expect(slots[8]!.querySelector('.pdf-canvas')).not.toBeNull());
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('should release a document that was loaded after the reader was closed', async () => {
+    const opening = engine.init(container, new Uint8Array([1, 2, 3]));
+    engine.destroy();
+    await opening;
+    expect(container.innerHTML).toBe('');
+    expect(mockPdfPage.render).not.toHaveBeenCalled();
+  });
+
   it('should cleanup resources on destroy', async () => {
     await engine.init(container, new Uint8Array([1, 2, 3]));
     engine.destroy();
@@ -335,6 +377,7 @@ describe('PdfEngine', () => {
         rejectRender?.(err);
       }, 0);
     });
+    mockPdfPage.render.mockClear();
     mockPdfPage.render
       .mockReturnValueOnce({ promise: pending, cancel })
       .mockImplementationOnce(() => {
@@ -343,8 +386,7 @@ describe('PdfEngine', () => {
       });
 
     const first = engine.setZoom(2);
-    await Promise.resolve();
-    await Promise.resolve();
+    await vi.waitFor(() => expect(mockPdfPage.render).toHaveBeenCalledTimes(1));
     const second = engine.setZoom(3);
     await Promise.all([first, second]);
 

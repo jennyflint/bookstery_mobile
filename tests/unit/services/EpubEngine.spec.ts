@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { setActivePinia, createPinia } from 'pinia';
 import ePub from 'epubjs';
+import { Filesystem } from '@capacitor/filesystem';
 import { EpubEngine } from '~/services/engines/EpubEngine';
 import { useReaderStore } from '~/stores/readerStore';
 import type { BookRecord } from '~/types';
@@ -27,7 +28,12 @@ describe('EpubEngine Pagination & Location Management', () => {
     contentHooks = [];
 
     mockRendition = {
-      display: vi.fn().mockResolvedValue(undefined),
+      // Like epubjs, reports the position after the text is shown.
+      display: vi.fn(async () => {
+        queueMicrotask(() =>
+          eventListeners['relocated']?.forEach((cb) => cb(mockRendition.location ?? undefined)),
+        );
+      }),
       next: vi.fn().mockResolvedValue(undefined),
       prev: vi.fn().mockResolvedValue(undefined),
       destroy: vi.fn(),
@@ -64,6 +70,8 @@ describe('EpubEngine Pagination & Location Management', () => {
       locations: {
         generate: vi.fn().mockResolvedValue(['loc0', 'loc1', 'loc2', 'loc3', 'loc4']),
         length: vi.fn().mockReturnValue(5),
+        load: vi.fn().mockReturnValue([]),
+        save: vi.fn().mockReturnValue('[]'),
         locationFromCfi: vi.fn((cfi: string) => {
           if (cfi.includes('p2')) return 1; // page 2 (0-indexed 1)
           if (cfi.includes('p3')) return 2; // page 3 (0-indexed 2)
@@ -187,6 +195,88 @@ describe('EpubEngine Pagination & Location Management', () => {
     expect(emittedLocation.currentPage).toBe(3);
     expect(emittedLocation.totalPages).toBe(10);
     expect(emittedLocation.progressPercentage).toBe(30);
+  });
+
+  describe('page counting', () => {
+    const open = (index: number) => {
+      mockRendition.location = {
+        start: { index, cfi: 'epubcfi(/6/2!/4/p2)', href: 'ch1', displayed: { page: 2, total: 4 } },
+      };
+      return engine.init(container, 'fake-epub-data');
+    };
+
+    beforeEach(() => {
+      mockBook.spine = { length: 10, get: vi.fn((i: number) => ({ href: `ch${i}.xhtml` })) };
+      vi.mocked(Filesystem.readFile).mockRejectedValue(new Error('no file'));
+      vi.mocked(Filesystem.writeFile).mockClear();
+    });
+
+    it('shows the book first, by chapters, and then the real pages', async () => {
+      let finish: () => void = () => {};
+      mockBook.locations.generate.mockReturnValue(new Promise<void>((r) => (finish = r)));
+      await open(4);
+      expect(mockRendition.display).toHaveBeenCalled();
+      expect(engine.getCurrentLocation()).toMatchObject({
+        currentPage: 5,
+        totalPages: 10,
+        progressPercentage: 42.5,
+      });
+
+      await engine.goTo('7');
+      expect(mockRendition.display).toHaveBeenLastCalledWith('ch6.xhtml');
+
+      finish();
+      await vi.waitFor(() => expect(engine.getCurrentLocation().totalPages).toBe(5));
+      expect(engine.getCurrentLocation()).toMatchObject({
+        currentPage: 2,
+        progressPercentage: 25,
+      });
+      await vi.waitFor(() => expect(Filesystem.writeFile).toHaveBeenCalled());
+    });
+
+    it('does not count the pages of a known book again', async () => {
+      vi.mocked(Filesystem.readFile).mockResolvedValue({ data: '["epubcfi(/6/2!/4/2)"]' });
+      mockBook.locations.load.mockReturnValue(['epubcfi(/6/2!/4/2)']);
+      await open(4);
+      expect(engine.getCurrentLocation().totalPages).toBe(5);
+      expect(mockBook.locations.generate).not.toHaveBeenCalled();
+    });
+
+    it('goes to the next chapter after one was read aloud', async () => {
+      await open(4);
+      const range = document.createRange();
+      document.body.innerHTML = '<p>First</p><p>Second</p>';
+      range.setStart(document.body.children[1]!.firstChild!, 0);
+      mockRendition.getRange = vi.fn(() => range);
+
+      expect(engine.getCurrentPageText()).toBe('Second');
+      await engine.next();
+      expect(mockRendition.display).toHaveBeenLastCalledWith('ch5.xhtml');
+    });
+  });
+
+  it('repeats a jump that the layout changes moved away in scroll mode', async () => {
+    const target = 'epubcfi(/6/8!/4/90/1:0)';
+    await engine.init(container, 'fake-epub-data');
+    mockRendition.display.mockClear();
+    mockRendition.location = { start: { index: 3, cfi: 'epubcfi(/6/8!/4/60/1:0)' } };
+    await engine.goTo(target);
+    expect(mockRendition.display.mock.calls).toEqual([[target], [target]]);
+
+    mockRendition.display.mockClear();
+    mockRendition.location = { start: { index: 3, cfi: target } };
+    await engine.goTo(target);
+    expect(mockRendition.display).not.toHaveBeenCalled();
+  });
+
+  it('turns off the scroll correction of the browser, which epubjs does itself', async () => {
+    await engine.init(container, 'fake-epub-data');
+    const view = document.createElement('div');
+    view.className = 'epub-container';
+    const setProperty = vi.spyOn(view.style, 'setProperty');
+    container.appendChild(view);
+    eventListeners['attached']?.forEach((cb) => cb());
+    expect(setProperty).toHaveBeenCalledWith('overflow-anchor', 'none');
   });
 
   it('should ignore invalid initial locators like numeric strings and fb2 paragraph IDs', async () => {

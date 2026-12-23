@@ -115,12 +115,12 @@ export class BookRepository {
 
     const newPinned = book.is_pinned === 1 ? 0 : 1;
     const newPinnedAt = newPinned === 1 ? Date.now() : null;
-    const now = Date.now();
 
+    // `updated_at` stays: sync compares it to tell which reading position is newer.
     if (this.sqliteService.isNativePlatform()) {
       await this.sqliteService.runSql(
-        'UPDATE books SET is_pinned = ?, pinned_at = ?, updated_at = ? WHERE id = ?;',
-        [newPinned, newPinnedAt, now, bookId],
+        'UPDATE books SET is_pinned = ?, pinned_at = ? WHERE id = ?;',
+        [newPinned, newPinnedAt, bookId],
       );
       return newPinned === 1;
     }
@@ -130,7 +130,6 @@ export class BookRepository {
     if (target) {
       target.is_pinned = newPinned;
       target.pinned_at = newPinnedAt;
-      target.updated_at = now;
       writeStorage(STORAGE_KEYS.BOOKS, books);
     }
 

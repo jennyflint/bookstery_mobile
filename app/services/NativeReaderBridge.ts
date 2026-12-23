@@ -21,6 +21,9 @@ export const NativeReaderBridge = registerPlugin<NativeReaderBridgePlugin>('Nati
     async copyToAppStorage() {
       throw new Error('NativeReaderBridge.copyToAppStorage is only available on Android');
     },
+    async saveToPublicFolder() {
+      throw new Error('NativeReaderBridge.saveToPublicFolder is only available on Android');
+    },
     async generatePdfThumbnail() {
       throw new Error('NativeReaderBridge.generatePdfThumbnail is only available on Android');
     },

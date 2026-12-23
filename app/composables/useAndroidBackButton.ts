@@ -1,7 +1,7 @@
 import { onBeforeUnmount, getCurrentInstance } from 'vue';
 import { useRouter } from 'vue-router';
 import { App } from '@capacitor/app';
-import type { PluginListenerHandle } from '@capacitor/core';
+import { Capacitor, type PluginListenerHandle } from '@capacitor/core';
 import { useTextSelection } from './useTextSelection';
 import { useHighlightStore } from '../stores/highlightStore';
 import { useAiStore } from '../stores/aiStore';
@@ -15,6 +15,8 @@ import {
 export type BackButtonHandler = () => boolean | Promise<boolean>;
 
 export const BACK_PRIORITY = {
+  /** App-wide dialogs that open above any page and its overlays */
+  DIALOG: 110,
   /** Priority 1 / 2: Active reader overlays, zoom reset, local modals, text selection dismissal */
   OVERLAY: 100,
   /** Priority 3: Non-root route exit cleanup before navigating to root (e.g. reader save) */
@@ -254,7 +256,9 @@ export function initBackButtonListener(customRouter?: ReturnType<typeof useRoute
     });
 
   // 3. Web browser popstate fallback (dev mode / browser testing)
-  if (typeof window !== 'undefined') {
+  // On Android the button never changes the history: a `popstate` there comes from the app's own
+  // `router.back()`, and handling it would go back twice or close the app.
+  if (typeof window !== 'undefined' && !Capacitor.isNativePlatform()) {
     window.addEventListener('popstate', () => {
       void handleBackButtonPress();
     });

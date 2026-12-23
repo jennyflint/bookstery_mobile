@@ -4,12 +4,14 @@ import { Capacitor } from '@capacitor/core';
 import { useReaderStore } from '../stores/readerStore';
 import { useSettingsStore } from '../stores/useSettingsStore';
 import { ScreenControlService } from '../services/ScreenControlService';
-import { SqliteService } from '../services/database/SqliteService';
+import { useReadingProgress } from './useReadingProgress';
 
 export function useAppLifecycle() {
   const readerStore = useReaderStore();
   const settingsStore = useSettingsStore();
+  const { flushProgress } = useReadingProgress();
   let appStateListener: { remove: () => void } | null = null;
+  let isUnmounted = false;
   let webVisibilityHandler: (() => void) | null = null;
 
   const enableKeepAwake = async (): Promise<void> => {
@@ -22,40 +24,30 @@ export function useAppLifecycle() {
     await ScreenControlService.setKeepAwake(false);
   };
 
-  const persistCurrentProgress = async (): Promise<void> => {
-    if (readerStore.currentBook && readerStore.locator) {
-      try {
-        const sqlite = SqliteService.getInstance();
-        await sqlite.updateReadingPosition(
-          readerStore.currentBook.id,
-          readerStore.locator,
-          readerStore.progressPercentage,
-        );
-      } catch {
-        // Silently catch SQLite update errors on lifecycle transitions
-      }
-    }
-  };
-
   onMounted(async () => {
     if (Capacitor.isNativePlatform()) {
       try {
-        appStateListener = await App.addListener('appStateChange', async (state: AppState) => {
+        const listener = await App.addListener('appStateChange', async (state: AppState) => {
           if (!state.isActive) {
-            await persistCurrentProgress();
+            await flushProgress();
             await disableKeepAwake();
           } else if (readerStore.currentBook) {
             await enableKeepAwake();
             await ScreenControlService.applyOrientation(settingsStore.orientationLock);
           }
         });
+        if (isUnmounted) {
+          void listener.remove();
+        } else {
+          appStateListener = listener;
+        }
       } catch {
         // Silently handle listener registration failure
       }
     } else if (typeof document !== 'undefined') {
       webVisibilityHandler = async () => {
         if (document.visibilityState === 'hidden') {
-          await persistCurrentProgress();
+          await flushProgress();
           await disableKeepAwake();
         } else if (document.visibilityState === 'visible' && readerStore.currentBook) {
           await enableKeepAwake();
@@ -67,8 +59,7 @@ export function useAppLifecycle() {
   });
 
   onUnmounted(async () => {
-    await persistCurrentProgress();
-    await disableKeepAwake();
+    isUnmounted = true;
 
     if (appStateListener) {
       appStateListener.remove();
@@ -79,11 +70,13 @@ export function useAppLifecycle() {
       document.removeEventListener('visibilitychange', webVisibilityHandler);
       webVisibilityHandler = null;
     }
+
+    await flushProgress();
+    await disableKeepAwake();
   });
 
   return {
     enableKeepAwake,
     disableKeepAwake,
-    persistCurrentProgress,
   };
 }

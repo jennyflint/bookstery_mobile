@@ -32,7 +32,11 @@ async function resolveBookId(file: NativeOpenFileRequest): Promise<string | null
   }
 
   const candidateTitle = file.name.replace(/\.[^/.]+$/, '').replace(/_/g, ' ');
-  const existing = libraryStore.findDuplicate({ title: candidateTitle });
+  // Another book may have the same name: the size tells them apart when Android reports it.
+  const existing = libraryStore.findDuplicate({
+    title: candidateTitle,
+    file_size: file.size,
+  });
   if (existing !== null) {
     return existing.id;
   }

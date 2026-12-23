@@ -78,22 +78,6 @@ CREATE TABLE IF NOT EXISTS highlights (
 CREATE INDEX IF NOT EXISTS idx_highlights_book ON highlights(book_id, created_at DESC);
 `;
 
-export const SCHEMA_HIGHLIGHTS = `
-CREATE TABLE IF NOT EXISTS highlights (
-  id TEXT PRIMARY KEY,
-  book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
-  format TEXT NOT NULL CHECK (format IN ('pdf', 'epub', 'fb2', 'mobi', 'djvu')),
-  locator TEXT NOT NULL,
-  selected_text TEXT NOT NULL,
-  color TEXT NOT NULL CHECK (color IN ('yellow', 'green', 'pink', 'blue', 'purple')),
-  note TEXT DEFAULT NULL,
-  created_at INTEGER NOT NULL,
-  updated_at INTEGER NOT NULL
-);
-
-CREATE INDEX IF NOT EXISTS idx_highlights_book ON highlights(book_id, created_at DESC);
-`;
-
 /** Exact highlight position columns (block identity and character offsets). */
 export const HIGHLIGHT_POSITION_COLUMNS: ReadonlyArray<readonly [string, 'TEXT' | 'INTEGER']> = [
   ['block_id', 'TEXT'],
@@ -234,10 +218,68 @@ export const MIGRATION_ADD_VOCABULARY_LANGUAGE_COLUMNS = [
   'ALTER TABLE vocabulary_words ADD COLUMN target_lang TEXT DEFAULT NULL;',
 ];
 
-/** Minimal SQLite connection surface used by the table-rebuild migrations. */
+/** Every column added after the first release of its table. */
+export const COLUMN_MIGRATIONS: string[] = [
+  'ALTER TABLE user_session ADD COLUMN drive_folder_id TEXT;',
+  'ALTER TABLE books ADD COLUMN is_pinned INTEGER NOT NULL DEFAULT 0 CHECK (is_pinned IN (0, 1));',
+  'ALTER TABLE books ADD COLUMN pinned_at INTEGER DEFAULT NULL;',
+  'ALTER TABLE books ADD COLUMN file_size INTEGER DEFAULT NULL;',
+  'ALTER TABLE books ADD COLUMN file_hash TEXT DEFAULT NULL;',
+  "ALTER TABLE llm_settings ADD COLUMN target_language TEXT DEFAULT '';",
+  'ALTER TABLE llm_settings ADD COLUMN custom_system_prompt TEXT DEFAULT NULL;',
+  'ALTER TABLE llm_settings ADD COLUMN custom_prompts_json TEXT DEFAULT NULL;',
+  ...MIGRATION_ADD_VOCABULARY_MERGE_COLUMNS,
+  ...MIGRATION_ADD_VOCABULARY_LANGUAGE_COLUMNS,
+  ...MIGRATION_ADD_HIGHLIGHT_POSITION_COLUMNS,
+];
+
+/** Minimal SQLite connection surface used by the migrations. */
 interface MigrationDb {
   query: (statement: string, values?: unknown[]) => Promise<{ values?: unknown[] }>;
   execute: (statements: string, transaction?: boolean) => Promise<unknown>;
+}
+
+/** Names of the columns of every table, or null when they cannot be read. */
+async function readTableColumns(db: MigrationDb): Promise<Map<string, Set<string>> | null> {
+  try {
+    const result = await db.query(
+      "SELECT m.name AS table_name, c.name AS column_name FROM sqlite_master m JOIN pragma_table_info(m.name) c WHERE m.type = 'table';",
+    );
+    const rows = (result.values ?? []) as Array<{ table_name?: string; column_name?: string }>;
+    const columns = new Map<string, Set<string>>();
+    for (const { table_name: table, column_name: column } of rows) {
+      if (table && column) {
+        columns.set(table, (columns.get(table) ?? new Set()).add(column));
+      }
+    }
+    return columns;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Runs only the `ALTER TABLE ... ADD COLUMN` statements whose column is missing. Trying all of
+ * them on every start would cost a bridge call, a transaction and a native exception each.
+ */
+export async function addMissingColumns(
+  db: MigrationDb,
+  statements: string[],
+  { existingTablesOnly = false }: { existingTablesOnly?: boolean } = {},
+): Promise<void> {
+  const columns = await readTableColumns(db);
+  for (const statement of statements) {
+    const [, table = '', column = ''] = /ALTER TABLE (\w+) ADD COLUMN (\w+)/.exec(statement) ?? [];
+    const tableColumns = columns?.get(table);
+    if (tableColumns?.has(column) || (existingTablesOnly && !tableColumns)) {
+      continue;
+    }
+    try {
+      await db.execute(statement);
+    } catch {
+      // The column already exists (when the existing ones could not be read).
+    }
+  }
 }
 
 /**

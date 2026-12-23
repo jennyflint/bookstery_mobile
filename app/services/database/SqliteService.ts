@@ -6,15 +6,13 @@ import {
 import { Capacitor } from '@capacitor/core';
 import {
   SCHEMA_V1,
-  SCHEMA_HIGHLIGHTS,
   SCHEMA_SCAN_DIRECTORIES,
   SCHEMA_AI,
   SCHEMA_AI_CHAT,
   SCHEMA_VOCABULARY,
   SCHEMA_VOCABULARY_REVIEWS,
-  MIGRATION_ADD_HIGHLIGHT_POSITION_COLUMNS,
-  MIGRATION_ADD_VOCABULARY_LANGUAGE_COLUMNS,
-  MIGRATION_ADD_VOCABULARY_MERGE_COLUMNS,
+  COLUMN_MIGRATIONS,
+  addMissingColumns,
   migrateFormatCheckConstraints,
 } from './migrations';
 import {
@@ -119,6 +117,8 @@ export class SqliteService {
   private sqliteConnection: SQLiteConnection | null = null;
   private db: SQLiteDBConnection | null = null;
   private isInitialized: boolean = false;
+  /** Shared by callers that ask for the database while it is still being opened. */
+  private initialization: Promise<void> | null = null;
   private isNative: boolean = false;
   private readonly dbName: string = 'bookstery_db';
   /** Serializes vocabulary writes so that two quick saves cannot create two rows. */
@@ -135,7 +135,13 @@ export class SqliteService {
     if (this.isInitialized) {
       return;
     }
+    this.initialization ??= this.openDatabase().finally(() => {
+      this.initialization = null;
+    });
+    await this.initialization;
+  }
 
+  private async openDatabase(): Promise<void> {
     if (!Capacitor.isNativePlatform()) {
       this.isNative = false;
       this.isInitialized = true;
@@ -143,7 +149,6 @@ export class SqliteService {
     }
 
     try {
-      this.isNative = true;
       this.sqliteConnection = new SQLiteConnection(CapacitorSQLite);
       const isConn = (await this.sqliteConnection.isConnection(this.dbName, false)).result;
 
@@ -159,82 +164,33 @@ export class SqliteService {
         );
       }
 
+      // The plugin itself turns foreign keys on when it opens the database.
       await this.db.open();
-      await this.db.execute('PRAGMA foreign_keys = ON;');
+      this.isNative = true;
+
+      // Before the schema: its indexes need columns that tables of older versions may lack.
+      await addMissingColumns(this.db, COLUMN_MIGRATIONS, { existingTablesOnly: true });
       await this.db.execute(SCHEMA_V1);
 
-      try {
-        await this.db.execute('ALTER TABLE user_session ADD COLUMN drive_folder_id TEXT;');
-      } catch {}
-
-      try {
-        await this.db.execute(
-          'ALTER TABLE books ADD COLUMN is_pinned INTEGER NOT NULL DEFAULT 0 CHECK (is_pinned IN (0, 1));',
-        );
-      } catch {}
-
-      try {
-        await this.db.execute('ALTER TABLE books ADD COLUMN pinned_at INTEGER DEFAULT NULL;');
-      } catch {}
-
-      try {
-        await this.db.execute(
-          'CREATE INDEX IF NOT EXISTS idx_books_pinned ON books(is_pinned DESC, pinned_at DESC);',
-        );
-      } catch {}
-
-      try {
-        await this.db.execute(SCHEMA_HIGHLIGHTS);
-      } catch {}
-
-      try {
-        await this.db.execute(`
-          CREATE TABLE IF NOT EXISTS collections (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            name TEXT NOT NULL UNIQUE,
-            created_at INTEGER NOT NULL,
-            updated_at INTEGER NOT NULL
-          );
-          CREATE TABLE IF NOT EXISTS book_collection (
-            book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
-            collection_id INTEGER NOT NULL REFERENCES collections(id) ON DELETE CASCADE,
-            PRIMARY KEY (book_id, collection_id)
-          );
-          CREATE INDEX IF NOT EXISTS idx_book_collection_book ON book_collection(book_id);
-          CREATE INDEX IF NOT EXISTS idx_book_collection_collection ON book_collection(collection_id);
-        `);
-      } catch {}
-
-      try {
-        await this.db.execute(SCHEMA_SCAN_DIRECTORIES);
-      } catch {}
-
-      try {
-        await this.db.execute(SCHEMA_AI);
-      } catch {}
-
-      try {
-        await this.db.execute(SCHEMA_AI_CHAT);
-      } catch {}
-
-      try {
-        await this.db.execute(SCHEMA_VOCABULARY);
-      } catch {}
-
-      try {
-        await this.db.execute(SCHEMA_VOCABULARY_REVIEWS);
-      } catch {}
-
-      for (const statement of [
-        ...MIGRATION_ADD_VOCABULARY_MERGE_COLUMNS,
-        ...MIGRATION_ADD_VOCABULARY_LANGUAGE_COLUMNS,
+      for (const schema of [
+        SCHEMA_SCAN_DIRECTORIES,
+        SCHEMA_AI,
+        SCHEMA_AI_CHAT,
+        SCHEMA_VOCABULARY,
+        SCHEMA_VOCABULARY_REVIEWS,
       ]) {
         try {
-          await this.db.execute(statement);
-        } catch {
-          // Column already exists.
+          await this.db.execute(schema);
+        } catch (err) {
+          console.warn('[SqliteService] Could not create a table:', err);
         }
       }
+
+      await addMissingColumns(this.db, COLUMN_MIGRATIONS);
+
+      try {
+        await migrateFormatCheckConstraints(this.db);
+      } catch {}
 
       try {
         await this.migrateDictionaryHistoryToVocabulary();
@@ -243,44 +199,6 @@ export class SqliteService {
       try {
         await this.mergeDuplicateVocabularyWords();
       } catch {}
-
-      try {
-        await this.db.execute(
-          "ALTER TABLE llm_settings ADD COLUMN target_language TEXT DEFAULT '';",
-        );
-      } catch {}
-
-      try {
-        await this.db.execute(
-          'ALTER TABLE llm_settings ADD COLUMN custom_system_prompt TEXT DEFAULT NULL;',
-        );
-      } catch {}
-
-      try {
-        await this.db.execute(
-          'ALTER TABLE llm_settings ADD COLUMN custom_prompts_json TEXT DEFAULT NULL;',
-        );
-      } catch {}
-
-      try {
-        await this.db.execute('ALTER TABLE books ADD COLUMN file_size INTEGER DEFAULT NULL;');
-      } catch {}
-
-      try {
-        await this.db.execute('ALTER TABLE books ADD COLUMN file_hash TEXT DEFAULT NULL;');
-      } catch {}
-
-      try {
-        await migrateFormatCheckConstraints(this.db);
-      } catch {}
-
-      for (const statement of MIGRATION_ADD_HIGHLIGHT_POSITION_COLUMNS) {
-        try {
-          await this.db.execute(statement);
-        } catch {
-          // Column already exists.
-        }
-      }
 
       this.isInitialized = true;
     } catch (err) {
@@ -443,6 +361,24 @@ export class SqliteService {
     writeStorage(STORAGE_KEYS.BOOKS, books);
   }
 
+  /** Saves when a book was opened. Unlike a new position, this is not a change to be synced. */
+  async updateLastReadAt(bookId: string, lastReadAt: number): Promise<void> {
+    if (this.isNative && this.db) {
+      try {
+        await this.db.run('UPDATE books SET last_read_at = ? WHERE id = ?;', [lastReadAt, bookId]);
+        return;
+      } catch (err) {
+        throw nativeDbError('updateLastReadAt', err);
+      }
+    }
+    const books = readStorage<BookRecord[]>(STORAGE_KEYS.BOOKS, []);
+    const book = books.find((b) => b.id === bookId);
+    if (book) {
+      book.last_read_at = lastReadAt;
+      writeStorage(STORAGE_KEYS.BOOKS, books);
+    }
+  }
+
   async updateReadingPosition(
     bookId: string,
     locator: string,
@@ -474,16 +410,11 @@ export class SqliteService {
     }
   }
 
+  /** `updated_at` is left alone: sync compares it to tell which reading position is newer. */
   async updateCoverPath(bookId: string, coverPath: string | null): Promise<void> {
-    const now = Date.now();
     if (this.isNative && this.db) {
       try {
-        const query = `
-          UPDATE books
-          SET cover_path = ?, updated_at = ?
-          WHERE id = ?;
-        `;
-        await this.db.run(query, [coverPath, now, bookId]);
+        await this.db.run('UPDATE books SET cover_path = ? WHERE id = ?;', [coverPath, bookId]);
         return;
       } catch (err) {
         throw nativeDbError('updateCoverPath', err);
@@ -493,21 +424,20 @@ export class SqliteService {
     const book = books.find((b) => b.id === bookId);
     if (book) {
       book.cover_path = coverPath;
-      book.updated_at = now;
       writeStorage(STORAGE_KEYS.BOOKS, books);
     }
   }
 
+  /** Like `updateCoverPath`, keeps `updated_at`: the reading position does not change. */
   async updateFilePathAndSize(bookId: string, filePath: string, fileSize?: number): Promise<void> {
-    const now = Date.now();
     if (this.isNative && this.db) {
       try {
         const query = `
           UPDATE books
-          SET file_path = ?, file_size = COALESCE(?, file_size), updated_at = ?
+          SET file_path = ?, file_size = COALESCE(?, file_size)
           WHERE id = ?;
         `;
-        await this.db.run(query, [filePath, fileSize ?? null, now, bookId]);
+        await this.db.run(query, [filePath, fileSize ?? null, bookId]);
         return;
       } catch (err) {
         throw nativeDbError('updateFilePathAndSize', err);
@@ -520,7 +450,6 @@ export class SqliteService {
       if (fileSize !== undefined) {
         book.file_size = fileSize;
       }
-      book.updated_at = now;
       writeStorage(STORAGE_KEYS.BOOKS, books);
     }
   }
@@ -666,17 +595,20 @@ export class SqliteService {
         const historyItems = (historyResult.values as DictionaryItem[]) || [];
         if (historyItems.length > 0) {
           for (const item of historyItems) {
+            let bookId: string | null = null;
             let bookTitle: string | null = null;
             if (item.book_id) {
               const bookRes = await this.db.query('SELECT title FROM books WHERE id = ?;', [
                 item.book_id,
               ]);
               if (bookRes.values && bookRes.values.length > 0) {
+                // A deleted book would break the foreign key and stop the whole migration.
+                bookId = item.book_id;
                 bookTitle = (bookRes.values[0] as { title?: string }).title || null;
               }
             }
             await this.saveVocabularyWord({
-              book_id: item.book_id || null,
+              book_id: bookId,
               book_title: bookTitle,
               word: item.source_text,
               lemma: null,
@@ -692,10 +624,13 @@ export class SqliteService {
               source_lang: item.source_lang,
               target_lang: item.target_lang,
             });
+            // Deleted one by one, so that an interrupted migration never counts a word twice.
+            await this.db.run('DELETE FROM dictionary_history WHERE id = ?;', [item.id]);
           }
-          await this.db.run('DELETE FROM dictionary_history;');
         }
-      } catch {}
+      } catch (err) {
+        console.warn('[SqliteService] Dictionary history migration failed:', err);
+      }
     }
 
     const listWeb = readStorage<DictionaryItem[]>(STORAGE_KEYS.DICTIONARY, []);

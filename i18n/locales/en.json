@@ -13,6 +13,7 @@
   "nav": {
     "library": "Library",
     "dictionary": "Dictionary",
+    "conversions": "Conversions",
     "settings": "Settings",
     "menu": "Menu"
   },
@@ -337,7 +338,9 @@
     "exportAndShare": "Share File",
     "download": "Download File",
     "exporting": "Exporting...",
-    "exportedSuccess": "Export completed successfully",
+    "exportedSuccess": "File shared",
+    "savedToDownloads": "Saved to Download/Bookstery",
+    "failed": "Could not export the notes. Please try again.",
     "close": "Close"
   },
   "quoteCard": {
@@ -354,7 +357,8 @@
     "square": "Square (1:1)",
     "saveToGallery": "Save to Gallery",
     "shareImage": "Share Image",
-    "savedSuccess": "Saved to device storage",
+    "savedSuccess": "Saved to the gallery",
+    "failed": "Could not save or share the card. Please try again.",
     "generating": "Generating image...",
     "close": "Close"
   },
@@ -491,5 +495,162 @@
     "clozeHowItWorks": "Sentences from your books with a saved word left out. Pick the right one. The review schedule is shared with the Pairs game.",
     "noSentencesTitle": "No sentences from books yet",
     "noSentencesText": "When you translate a word in the reader and save it, the sentence from the book is now saved with it. Save a few words and they will show up here."
+  },
+  "chatBook": {
+    "page": {
+      "title": "Conversions",
+      "subtitle": "Books turned into chats",
+      "active": "In progress",
+      "failed": "Failed",
+      "done": "Ready",
+      "emptyTitle": "No conversions yet",
+      "emptyText": "Press and hold an EPUB or FB2 book in the library and choose “Convert to chat”.",
+      "toLibrary": "Go to library",
+      "step": "Step {current} of {total}",
+      "started": "Started {date}",
+      "bookDeleted": "The book was deleted from the library",
+      "remove": "Remove from the list"
+    },
+    "action": "Convert to chat",
+    "title": "Convert to chat",
+    "description": "The book becomes a chat between its characters. The file is sent to the Bookstery server, and the finished chat is saved on your device. This can take a few minutes.",
+    "resultTitle": "{title} (chat)",
+    "recommended": "Recommended",
+    "model": {
+      "label": "Dialogue model",
+      "spacy_llm": "Combined (spaCy + LLM)",
+      "spacy_llmHint": "Best for most books",
+      "llm": "LLM only",
+      "llmHint": "More accurate, but costs more"
+    },
+    "format": {
+      "label": "Save as",
+      "epub": "EPUB",
+      "epubHint": "Opens in Bookstery and other readers",
+      "pdf": "PDF",
+      "pdfHint": "Fixed page layout, good for printing",
+      "html": "HTML",
+      "htmlHint": "For a browser: saved to Documents/Bookstery"
+    },
+    "signInHint": "Sign in with Google to convert the book.",
+    "signIn": "Sign in with Google",
+    "signInFailed": "Could not sign in. Try again.",
+    "start": "Convert",
+    "startAgain": "Convert again",
+    "retry": "Retry",
+    "cancelJob": "Cancel conversion",
+    "hide": "Hide",
+    "open": "Open",
+    "share": "Share",
+    "dismiss": "Dismiss",
+    "stage": {
+      "uploading": "Sending the book…",
+      "preparing": "Preparing the text…",
+      "parsing": "Splitting into dialogues…",
+      "exporting": "Building the chat book…",
+      "downloading": "Downloading the chat…",
+      "done": "The chat is ready",
+      "savedToDocuments": "Saved to Documents/Bookstery",
+      "downloaded": "The HTML file is downloaded"
+    },
+    "progressHint": "You can hide this window and keep reading: the chat will appear in your library.",
+    "progressHintFile": "You can hide this window and keep reading: the file will be saved on your device.",
+    "errors": {
+      "notSignedIn": "You need to sign in with Google again.",
+      "accountRejected": "The server did not accept this account.",
+      "interrupted": "Sending stopped because the app was closed.",
+      "backendUnavailable": "The Bookstery server is not available now.",
+      "network": "Cannot reach the server. Check your connection.",
+      "unsupportedFormat": "This format cannot be converted to a chat.",
+      "sourceMissing": "The original book is no longer in the library.",
+      "fileTooLarge": "The file is too large: up to 5 MB for EPUB and FB2, up to 2 MB for TXT.",
+      "fileRejected": "The server did not accept this file.",
+      "readFailed": "Could not read the book file.",
+      "dailyLimit": "The daily limit is reached. Try again later.",
+      "parserUnavailable": "The dialogue service is not available now.",
+      "lost": "The book is no longer on the server. Start again.",
+      "sourceConvertFailed": "The server could not read this file.",
+      "parsingFailed": "Could not split the book into dialogues. Try again or choose another model.",
+      "exportFailed": "Could not build the chat book.",
+      "downloadFailed": "Could not download the finished chat.",
+      "saveFailed": "Could not save the chat on the device.",
+      "unknown": "Something went wrong. Try again."
+    }
+  },
+  "chatGuide": {
+    "open": "How does it work?",
+    "back": "Back to conversions",
+    "title": "A book that reads like a",
+    "titleMark": "chat",
+    "lead": "Choose a book, and Bookstery finds the characters and their lines, then turns the dialogues into a chat with avatars and bubbles.",
+    "demoTitle": "Here is what you get",
+    "demoChapter": "Chapter 1",
+    "speakers": {
+      "krayolla": "Krayolla",
+      "jenny": "Jenny",
+      "dark": "Mr. Dark"
+    },
+    "demo": {
+      "map": "Almost there, folks! I drew a map: Bookstery is right over that hill!",
+      "river": "Krayolla, the river on your map is purple and the sun rises in the north.",
+      "rule": "Rule #7 of the Dark Price List: “Ears open, wallet closed.”"
+    },
+    "stepsTitle": "What do I do here?",
+    "stepsLead": "Six steps from a book to a chat.",
+    "steps": {
+      "signIn": {
+        "title": "Sign in",
+        "text": "Tap “Sign in with Google” in the library. No password to make up."
+      },
+      "openMenu": {
+        "title": "Choose a book",
+        "text": "Press and hold an EPUB or FB2 book until its menu opens."
+      },
+      "convert": {
+        "title": "Tap “Convert to chat”",
+        "text": "While you read, this button is at the top of the screen: two speech bubbles."
+      },
+      "model": {
+        "title": "Choose a model",
+        "text": "Combined suits most books. “LLM only” is better at telling who is speaking, but costs more."
+      },
+      "format": {
+        "title": "Choose a format",
+        "text": "EPUB is best for reading here. PDF is handy for printing, and HTML opens in a browser."
+      },
+      "wait": {
+        "title": "Wait and read",
+        "text": "Follow the progress on the Conversions page. When the chat is ready, tap “Open”."
+      }
+    },
+    "faqTitle": "Questions",
+    "faq": {
+      "noButton": {
+        "question": "Why is there no “Convert to chat” button?",
+        "answer": "Only EPUB and FB2 books have it, and only while the Bookstery server is available. Check your connection, then leave the app and open it again."
+      },
+      "whichBooks": {
+        "question": "Which books can I use?",
+        "answer": "EPUB and FB2 up to 5 MB. Books with a lot of dialogue work best."
+      },
+      "howLong": {
+        "question": "How long does it take?",
+        "answer": "Usually a few minutes, and more for long books. You can keep reading or leave the app: the server keeps working, and the chat downloads when you come back."
+      },
+      "failed": {
+        "question": "What if something goes wrong?",
+        "answer": "Tap “Retry” on the Conversions page. To change the model or format, choose “Convert to chat” in the book menu again. If the daily limit is reached, try tomorrow."
+      },
+      "whereFile": {
+        "question": "Where do I find the chat?",
+        "answer": "EPUB and PDF appear in the library as a separate book. HTML is saved on the phone in Documents/Bookstery."
+      },
+      "privacy": {
+        "question": "What happens to my book?",
+        "answer": "The file is sent to the Bookstery server to be processed. Once the chat is saved on your phone, the app deletes the book from the server. The original in your library does not change."
+      }
+    },
+    "finalTitle": "What will your characters text?",
+    "toLibrary": "Choose a book"
   }
 }

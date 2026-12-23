@@ -208,6 +208,27 @@ describe('Reader Back Button and Navigation', () => {
       expect(mockCloseBook).toHaveBeenCalled();
     });
 
+    it('should not save the first page of a book that is still opening', async () => {
+      const libraryStore = useLibraryStore();
+      const readerStore = useReaderStore();
+      libraryStore.updateProgress = mockUpdateProgress;
+      readerStore.setBook(libraryStore.books[0]!);
+      readerStore.setRendering(true);
+
+      const wrapper = mountReaderPage();
+      await (wrapper.vm as any).handleCloseReader();
+
+      expect(mockUpdateProgress).not.toHaveBeenCalled();
+      expect(mockReplace).toHaveBeenCalledWith('/');
+    });
+
+    it('should not open a book after the reader was closed', async () => {
+      const wrapper = mountReaderPage();
+      wrapper.unmount();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(mockOpenBook).not.toHaveBeenCalled();
+    });
+
     it('should navigate to "/" via router.replace to prevent history loop', async () => {
       window.history.replaceState({ back: null }, '');
 

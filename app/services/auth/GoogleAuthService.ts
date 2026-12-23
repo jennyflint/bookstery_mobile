@@ -14,6 +14,9 @@ export const BooksteryGoogleAuth =
         throw new Error('BooksteryGoogleAuth is only available on native platforms');
       },
       async signOut() {},
+      async getIdToken() {
+        throw new Error('BooksteryGoogleAuth is only available on native platforms');
+      },
     }),
   });
 
@@ -276,9 +279,42 @@ export class GoogleAuthService {
       if (token) {
         this.currentUser.accessToken = token;
       }
-    } catch {
+    } catch (err: unknown) {
+      console.warn('[GoogleAuthService] Failed to refresh the access token:', err);
+    }
+    if (!this.currentUser?.accessToken) {
+      throw new Error('Google access token is not available');
     }
     return this.currentUser.accessToken;
+  }
+
+  /**
+   * Returns a Google ID token for the Bookstery backend login. On Android it is issued for
+   * `serverClientId` (the Web Client ID); on the web the GoogleAuth plugin already uses it.
+   * The Google access token (Drive) is never returned here.
+   */
+  async getIdToken(serverClientId: string, interactive: boolean = true): Promise<string> {
+    await this.init();
+    if (Capacitor.isNativePlatform()) {
+      const response = await this.nativeAuthPlugin.getIdToken({ serverClientId, interactive });
+      if (!response.idToken) {
+        throw new Error('Google Sign-In returned no ID token');
+      }
+      return response.idToken;
+    }
+    const refreshed = await GoogleAuth.refresh().catch(() => null);
+    if (refreshed?.idToken) {
+      return refreshed.idToken;
+    }
+    if (!interactive) {
+      throw new Error('Silent Google sign-in failed');
+    }
+    const user = await GoogleAuth.signIn();
+    const idToken = user.authentication?.idToken;
+    if (!idToken) {
+      throw new Error('Google Sign-In returned no ID token');
+    }
+    return idToken;
   }
 
   async signOut(): Promise<void> {

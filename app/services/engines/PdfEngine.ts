@@ -1,8 +1,9 @@
 import * as pdfjsLib from 'pdfjs-dist';
-import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.js?url';
 import { BaseEngine } from './BaseEngine';
 import { buildPagesRecap } from './bookText';
 import { PinchZoomController } from './PinchZoomController';
+import { findSlotIndexAt } from './pageSlots';
+import { initPdfWorker } from './pdfWorker';
 import { useReaderStore } from '../../stores/readerStore';
 import { extractReflowBlocks } from '../../utils/pdfReflowParser';
 import { HIGHLIGHT_COLORS } from '../../types/highlight';
@@ -21,16 +22,6 @@ interface TextContentItem {
   transform: number[];
   width: number;
   height: number;
-}
-
-function initPdfWorker(): void {
-  if (typeof window !== 'undefined' && 'GlobalWorkerOptions' in pdfjsLib && pdfjsLib.GlobalWorkerOptions) {
-    if (!pdfjsLib.GlobalWorkerOptions.workerSrc) {
-      pdfjsLib.GlobalWorkerOptions.workerSrc =
-        pdfWorkerUrl ||
-        `https://cdnjs.cloudflare.com/ajax/libs/pdf.js/${'version' in pdfjsLib ? pdfjsLib.version : '3.11.174'}/pdf.worker.min.js`;
-    }
-  }
 }
 
 function isDarkColor(hexOrRgb: string): boolean {
@@ -54,6 +45,8 @@ const LAYOUT_WAIT_TIMEOUT_MS = 500;
 const CANCEL_SETTLE_TIMEOUT_MS = 250;
 const RAPID_NAV_DEBOUNCE_MS = 130;
 const MAX_CACHE_WINDOW_RADIUS = 5;
+/** Scroll mode: pages this close to the current one stay rendered when they leave the screen. */
+const SCROLL_KEEP_RADIUS = 2;
 
 export interface CachedPageRender {
   pageNumber: number;
@@ -143,7 +136,12 @@ export class PdfEngine extends BaseEngine {
 
   private scrollContainer: HTMLElement | null = null;
   private pageObserver: IntersectionObserver | null = null;
+  private pageSlots: HTMLElement[] = [];
   private renderedPages = new Set<number>();
+  /** Pages on the screen or right next to it. */
+  private nearbyPages = new Set<number>();
+  /** Changes with every new scroll layout, so that renders of the previous one stop. */
+  private scrollGeneration: number = 0;
   private activeSlotRenderTasks = new Map<number, pdfjsLib.RenderTask>();
   private wheelThrottle = false;
   private scrollCleanupListener: (() => void) | null = null;
@@ -171,6 +169,7 @@ export class PdfEngine extends BaseEngine {
   private isTouchActive: boolean = false;
   private touchStartListener: (() => void) | null = null;
   private touchEndListener: (() => void) | null = null;
+  private isDestroyed: boolean = false;
 
   private getClampedDpr(): number {
     const rawDpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
@@ -408,6 +407,7 @@ export class PdfEngine extends BaseEngine {
     this.container = container;
     this.container.innerHTML = '';
     await this.waitForContainerLayout(container);
+    if (this.isDestroyed) return;
 
     const zoomableContainer = container as ZoomableContainerElement;
     zoomableContainer.__readerSetZoom = (scale: number) => this.setZoom(scale);
@@ -492,6 +492,8 @@ export class PdfEngine extends BaseEngine {
       docSource = {
         data: rawBytes,
         cMapPacked: true,
+        // A crafted font could otherwise run its own script in the app (CVE-2024-4367).
+        isEvalSupported: false,
       };
     } else if (typeof data === 'string') {
       docSource = data;
@@ -501,7 +503,12 @@ export class PdfEngine extends BaseEngine {
 
     try {
       const loadingTask = pdfjsLib.getDocument(docSource);
-      this.pdfDocument = await loadingTask.promise;
+      const pdfDocument = await loadingTask.promise;
+      if (this.isDestroyed) {
+        void pdfDocument.destroy();
+        return;
+      }
+      this.pdfDocument = pdfDocument;
       this.totalPagesCount = this.pdfDocument.numPages;
 
       const firstPage = await this.pdfDocument.getPage(1);
@@ -515,6 +522,7 @@ export class PdfEngine extends BaseEngine {
         firstPage.cleanup();
       } catch {
       }
+      if (this.isDestroyed) return;
 
       const initialPage = initialLocator ? parseInt(initialLocator, 10) : 1;
       this.currentPageNumber = !isNaN(initialPage) && initialPage >= 1 ? Math.min(initialPage, this.totalPagesCount) : 1;
@@ -529,6 +537,7 @@ export class PdfEngine extends BaseEngine {
       } else {
         await this.renderButtonsMode(this.currentPageNumber);
       }
+      if (this.isDestroyed) return;
       this.observeContainerResize();
     } catch (err) {
       console.error('[PdfEngine] Failed to initialize PDF document:', err);
@@ -650,6 +659,7 @@ export class PdfEngine extends BaseEngine {
   private async renderScrollMode(): Promise<void> {
     if (!this.pdfDocument || !this.container) return;
     this.cleanupScroll();
+    const generation = this.scrollGeneration;
     this.container.innerHTML = '';
 
     const scrollWrapper = document.createElement('div');
@@ -662,6 +672,7 @@ export class PdfEngine extends BaseEngine {
     this.scrollContainer = scrollWrapper;
 
     const firstPage = await this.pdfDocument.getPage(1);
+    if (generation !== this.scrollGeneration) return;
     const targetScale = this.computeFitScale(firstPage);
     this.baseScale = targetScale;
     this.currentScale = targetScale;
@@ -687,14 +698,10 @@ export class PdfEngine extends BaseEngine {
       pageSlot.style.backfaceVisibility = 'hidden';
       (pageSlot.style as any).webkitBackfaceVisibility = 'hidden';
 
-      const placeholder = document.createElement('div');
-      placeholder.className =
-        'pdf-slot-placeholder text-zinc-300 text-xs font-semibold flex items-center justify-center';
-      placeholder.style.height = `${expectedHeight}px`;
-      placeholder.textContent = `${pageNum} / ${this.totalPagesCount}`;
-      pageSlot.appendChild(placeholder);
+      this.showSlotPlaceholder(pageSlot, pageNum);
 
       scrollWrapper.appendChild(pageSlot);
+      this.pageSlots.push(pageSlot);
       if (this.currentColors) {
         this.applySlotTheme(pageSlot);
       }
@@ -705,19 +712,24 @@ export class PdfEngine extends BaseEngine {
     );
     if (initialSlot) {
       await this.renderPageIntoSlot(this.currentPageNumber, initialSlot, targetScale);
+      if (generation !== this.scrollGeneration) return;
     }
 
     this.pageObserver = new IntersectionObserver(
       (entries) => {
         entries.forEach((entry) => {
+          const slot = entry.target as HTMLElement;
+          const pageNum = parseInt(slot.dataset.pageNumber || '1', 10);
           if (entry.isIntersecting) {
-            const slot = entry.target as HTMLElement;
-            const pageNum = parseInt(slot.dataset.pageNumber || '1', 10);
+            this.nearbyPages.add(pageNum);
             if (!this.renderedPages.has(pageNum)) {
-              this.renderPageIntoSlot(pageNum, slot, targetScale);
+              void this.renderPageIntoSlot(pageNum, slot, targetScale);
             }
+          } else {
+            this.nearbyPages.delete(pageNum);
           }
         });
+        this.releaseDistantSlots();
       },
       {
         root: scrollWrapper,
@@ -726,34 +738,24 @@ export class PdfEngine extends BaseEngine {
       },
     );
 
-    scrollWrapper.querySelectorAll('.pdf-page-slot').forEach((slot) => {
-      this.pageObserver?.observe(slot);
-    });
+    this.pageSlots.forEach((slot) => this.pageObserver?.observe(slot));
 
     let scrollRaf: number | null = null;
     const handleScroll = () => {
       if (scrollRaf) cancelAnimationFrame(scrollRaf);
       scrollRaf = requestAnimationFrame(() => {
+        scrollRaf = null;
         if (!this.scrollContainer || this.isProgrammaticScroll) return;
         const containerTop = this.scrollContainer.scrollTop;
         const containerHeight = this.scrollContainer.clientHeight;
         const checkLine = containerTop + containerHeight * 0.35;
 
-        const slots = Array.from(
-          this.scrollContainer.querySelectorAll<HTMLElement>('.pdf-page-slot'),
-        );
-        for (const slot of slots) {
-          const top = slot.offsetTop;
-          const bottom = top + slot.offsetHeight;
-          if (top <= checkLine && bottom >= checkLine) {
-            const pageNum = parseInt(slot.dataset.pageNumber || '1', 10);
-            if (this.currentPageNumber !== pageNum) {
-              this.currentPageNumber = pageNum;
-              this.location = this.getCurrentLocation();
-              this.onLocationChange?.(this.location);
-            }
-            break;
-          }
+        const pageNum = findSlotIndexAt(this.pageSlots, checkLine) + 1;
+        if (pageNum > 0 && this.currentPageNumber !== pageNum) {
+          this.currentPageNumber = pageNum;
+          this.releaseDistantSlots();
+          this.location = this.getCurrentLocation();
+          this.onLocationChange?.(this.location);
         }
       });
     };
@@ -765,6 +767,39 @@ export class PdfEngine extends BaseEngine {
 
     this.location = this.getCurrentLocation();
     this.onLocationChange?.(this.location);
+  }
+
+  private showSlotPlaceholder(slot: HTMLElement, pageNumber: number): void {
+    const placeholder = document.createElement('div');
+    placeholder.className =
+      'pdf-slot-placeholder text-zinc-300 text-xs font-semibold flex items-center justify-center';
+    placeholder.style.height = slot.style.height;
+    placeholder.textContent = `${pageNumber} / ${this.totalPagesCount}`;
+    slot.replaceChildren(placeholder);
+  }
+
+  /** Frees the canvases of pages far from the screen: a long book would use up all the memory. */
+  private releaseDistantSlots(): void {
+    const isDistant = (pageNumber: number): boolean =>
+      !this.nearbyPages.has(pageNumber) &&
+      Math.abs(pageNumber - this.currentPageNumber) > SCROLL_KEEP_RADIUS;
+
+    this.activeSlotRenderTasks.forEach((task, pageNumber) => {
+      if (isDistant(pageNumber)) {
+        task.cancel();
+        this.activeSlotRenderTasks.delete(pageNumber);
+      }
+    });
+    this.renderedPages.forEach((pageNumber) => {
+      const slot = this.pageSlots[pageNumber - 1];
+      if (!slot || !isDistant(pageNumber)) return;
+      slot.querySelectorAll('canvas').forEach((canvas) => {
+        canvas.width = 0;
+        canvas.height = 0;
+      });
+      this.showSlotPlaceholder(slot, pageNumber);
+      this.renderedPages.delete(pageNumber);
+    });
   }
 
   private async renderPageIntoSlot(
@@ -785,11 +820,13 @@ export class PdfEngine extends BaseEngine {
       this.activeSlotRenderTasks.delete(pageNumber);
     }
 
+    const generation = this.scrollGeneration;
     let pageProxy: pdfjsLib.PDFPageProxy | null = null;
     let renderTask: pdfjsLib.RenderTask | null = null;
 
     try {
       pageProxy = await this.pdfDocument.getPage(pageNumber);
+      if (generation !== this.scrollGeneration) return;
       const viewport = pageProxy.getViewport({ scale });
       const dpr = this.getCanvasSafeDpr(viewport.width, viewport.height);
 
@@ -839,29 +876,21 @@ export class PdfEngine extends BaseEngine {
       this.activeSlotRenderTasks.set(pageNumber, renderTask);
 
       await renderTask.promise;
+      if (generation !== this.scrollGeneration) return;
       this.renderedPages.add(pageNumber);
       if (this.activeSlotRenderTasks.get(pageNumber) === renderTask) {
         this.activeSlotRenderTasks.delete(pageNumber);
       }
 
-      // Atomically swap rendered buffer onto visible canvas
+      // Show the finished canvas itself: a copy would double the memory of every page.
       slot.innerHTML = '';
 
-      const visibleCanvas = document.createElement('canvas');
+      const visibleCanvas = offscreenCanvas;
       visibleCanvas.className = 'pdf-canvas block bg-white';
-      visibleCanvas.width = bufferWidth;
-      visibleCanvas.height = bufferHeight;
       visibleCanvas.style.width = `${cssWidth}px`;
       visibleCanvas.style.height = `${cssHeight}px`;
       visibleCanvas.style.display = 'block';
       visibleCanvas.style.pointerEvents = 'none';
-
-      const visibleCtx = visibleCanvas.getContext('2d', { alpha: false });
-      if (visibleCtx) {
-        visibleCtx.imageSmoothingEnabled = true;
-        visibleCtx.imageSmoothingQuality = 'high';
-        visibleCtx.drawImage(offscreenCanvas, 0, 0);
-      }
 
       slot.appendChild(visibleCanvas);
       if (this.currentColors) {
@@ -901,7 +930,11 @@ export class PdfEngine extends BaseEngine {
         console.warn('[PdfEngine] Failed to render text layer in slot:', textErr);
       }
 
-      this.restoreHighlightsForPage(pageNumber, slot);
+      if (generation === this.scrollGeneration && this.renderedPages.has(pageNumber)) {
+        this.restoreHighlightsForPage(pageNumber, slot);
+        // The reader may have scrolled far away while the page was being drawn.
+        this.releaseDistantSlots();
+      }
 
       pageProxy.cleanup();
     } catch (err: unknown) {
@@ -986,7 +1019,7 @@ export class PdfEngine extends BaseEngine {
       });
       this.currentPageNumber = pageNumber;
       this.location = this.getCurrentLocation();
-      this.renderPageIntoSlot(pageNumber, slot, this.currentScale);
+      void this.renderPageIntoSlot(pageNumber, slot, this.currentScale);
       setTimeout(() => {
         this.isProgrammaticScroll = false;
       }, 200);
@@ -1013,7 +1046,11 @@ export class PdfEngine extends BaseEngine {
         this.pendingDebounceResolvers = [];
         resolvers.forEach((r) => r());
       }
+      // A render that is still running must not replace this page when it ends.
+      const generation = ++this.renderGeneration;
+      this.isPageTurnInProgress = false;
       await this.cancelActiveRender();
+      if (generation !== this.renderGeneration) return;
       this.displayCachedPage(pageNumber);
       this.pageCache.evictOutsideWindow(pageNumber);
       this.scheduleWindowPreload(pageNumber, this.currentScale);
@@ -1105,6 +1142,8 @@ export class PdfEngine extends BaseEngine {
     textLayerDiv.style.height = `${cached.cssHeight}px`;
     textLayerDiv.style.setProperty('--scale-factor', String(cached.scale));
 
+    // The text of the previous page must not be selectable over this one.
+    textLayerDiv.innerHTML = '';
     void this.updateCachedTextLayer(pageNumber, textLayerDiv, cached.scale);
     this.restoreHighlightsForPage(pageNumber, pageWrapper);
 
@@ -1118,10 +1157,15 @@ export class PdfEngine extends BaseEngine {
     scale: number,
   ): Promise<void> {
     if (!this.pdfDocument) return;
+    const generation = this.renderGeneration;
     try {
       const pageProxy = await this.pdfDocument.getPage(pageNumber);
       const viewport = pageProxy.getViewport({ scale });
-      await this.renderButtonsTextLayer(pageProxy, textLayerDiv, viewport);
+      await this.renderButtonsTextLayer(pageProxy, textLayerDiv, viewport, generation);
+      if (generation === this.renderGeneration && textLayerDiv.parentElement) {
+        // Highlights of older versions have no coordinates: they are found by their text.
+        this.restoreHighlightsForPage(pageNumber, textLayerDiv.parentElement);
+      }
       pageProxy.cleanup();
     } catch {
     }
@@ -1370,9 +1414,11 @@ export class PdfEngine extends BaseEngine {
       }
 
       this.currentPageNumber = pageNumber;
+      if (!this.pdfDocument) return;
       const pageProxy = await this.pdfDocument.getPage(pageNumber);
 
       await this.cancelActiveRender();
+      if (generation !== this.renderGeneration || !this.container) return;
 
       this.currentPageProxy = pageProxy;
 
@@ -1417,7 +1463,7 @@ export class PdfEngine extends BaseEngine {
         viewport,
       };
 
-      const renderTask = this.currentPageProxy.render(renderContext);
+      const renderTask = pageProxy.render(renderContext);
       this.activeRenderTask = renderTask;
 
       try {
@@ -1479,18 +1525,21 @@ export class PdfEngine extends BaseEngine {
         pageWrapper.style.maxHeight = `${cssHeight}px`;
       };
 
-      if (typeof requestAnimationFrame === 'function') {
-        requestAnimationFrame(atomicSwap);
-      }
       atomicSwap();
 
       textLayerDiv.style.width = `${cssWidth}px`;
       textLayerDiv.style.height = `${cssHeight}px`;
       textLayerDiv.style.setProperty('--scale-factor', String(viewport.scale));
 
-      const textLayerPromise = this.renderButtonsTextLayer(pageProxy, textLayerDiv, viewport);
+      const textLayerPromise = this.renderButtonsTextLayer(
+        pageProxy,
+        textLayerDiv,
+        viewport,
+        generation,
+      );
       if (!swapWhenReady) {
         await textLayerPromise;
+        if (generation !== this.renderGeneration || !this.container) return;
       }
 
       this.restoreHighlightsForPage(pageNumber, pageWrapper);
@@ -1501,7 +1550,9 @@ export class PdfEngine extends BaseEngine {
       this.pageCache.evictOutsideWindow(pageNumber);
       this.scheduleWindowPreload(pageNumber, targetScale);
     } finally {
-      this.isPageTurnInProgress = false;
+      if (generation === this.renderGeneration) {
+        this.isPageTurnInProgress = false;
+      }
     }
   }
 
@@ -1509,9 +1560,11 @@ export class PdfEngine extends BaseEngine {
     pageProxy: pdfjsLib.PDFPageProxy,
     textLayerDiv: HTMLElement,
     viewport: ReturnType<pdfjsLib.PDFPageProxy['getViewport']>,
+    generation: number,
   ): Promise<void> {
     try {
       const textContent = await pageProxy.getTextContent();
+      if (generation !== this.renderGeneration) return;
       textLayerDiv.innerHTML = '';
       if (typeof (pdfjsLib as any).renderTextLayer === 'function') {
         const textLayerTask = (pdfjsLib as any).renderTextLayer({
@@ -1537,6 +1590,7 @@ export class PdfEngine extends BaseEngine {
   }
 
   private cleanupScroll(): void {
+    this.scrollGeneration++;
     if (this.pageObserver) {
       this.pageObserver.disconnect();
       this.pageObserver = null;
@@ -1553,6 +1607,12 @@ export class PdfEngine extends BaseEngine {
     });
     this.activeSlotRenderTasks.clear();
     this.renderedPages.clear();
+    this.nearbyPages.clear();
+    this.pageSlots = [];
+    this.scrollContainer?.querySelectorAll('canvas').forEach((canvas) => {
+      canvas.width = 0;
+      canvas.height = 0;
+    });
     this.scrollContainer = null;
   }
 
@@ -1934,10 +1994,15 @@ export class PdfEngine extends BaseEngine {
   }
 
   override destroy(): void {
+    this.isDestroyed = true;
+    this.renderGeneration++;
     if (this.rapidNavDebounceTimer) {
       clearTimeout(this.rapidNavDebounceTimer);
       this.rapidNavDebounceTimer = null;
     }
+    // Page turns that wait for the timer would never end otherwise.
+    this.pendingDebounceResolvers.forEach((resolve) => resolve());
+    this.pendingDebounceResolvers = [];
     this.cancelPreload();
     this.pageCache.clear();
     this.pageSizeCache.clear();

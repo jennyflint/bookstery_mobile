@@ -1,4 +1,4 @@
-import { defineConfig } from 'vitest/config';
+import { configDefaults, defineConfig } from 'vitest/config';
 import vue from '@vitejs/plugin-vue';
 import { resolve } from 'path';
 
@@ -19,6 +19,8 @@ export default defineConfig({
   test: {
     globals: true,
     environment: 'happy-dom',
+    // Git worktrees kept there hold their own, older copies of the tests.
+    exclude: [...configDefaults.exclude, '.claude/**'],
     setupFiles: [resolve(__dirname, './tests/setup.ts')],
     alias: {
       '~': resolve(__dirname, './app'),

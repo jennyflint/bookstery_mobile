@@ -2,13 +2,14 @@ import { defineStore } from 'pinia';
 import { Directory, Filesystem } from '@capacitor/filesystem';
 import { SqliteService } from '../services/database/SqliteService';
 import { BookRepository } from '../services/database/BookRepository';
-import { CoverGenerationQueueService } from '../services/covers/CoverGenerationQueueService';
+import { CoverTaskQueue } from '../services/covers/CoverTaskQueue';
 import {
-  NativeReaderBridge,
-  isNativeReaderBridgeAvailable,
-  toWebViewUrl,
-} from '../services/NativeReaderBridge';
-import { loadBookBytesNative, resolveStoredBookUri } from '../services/BookFileLoader';
+  deleteStoredCover,
+  isUnreachableCover,
+  recoverCover,
+} from '../services/covers/coverStorage';
+import { createBookCover } from '../services/covers/createBookCover';
+import { forgetRemovedBook, rememberRemovedBook } from '../services/scanner/removedBooks';
 import type { AddBookResult, BookFormat, BookRecord, RemoteProgressUpdate } from '../types';
 
 function sortLibraryBooks(books: BookRecord[]): BookRecord[] {
@@ -61,89 +62,27 @@ export const useLibraryStore = defineStore('library', {
       try {
         const sqlite = SqliteService.getInstance();
         this.books = await sqlite.getAllBooks();
-        this.generateMissingCovers();
+        void this.generateMissingCovers();
       } finally {
         this.isLoading = false;
       }
     },
+    /** Makes missing covers one by one: each one needs the whole book file in memory. */
     async generateMissingCovers(): Promise<void> {
-      const missing = this.books.filter((b) => !b.cover_path);
-      if (missing.length === 0) {
-        return;
+      const covers = CoverTaskQueue.getInstance();
+      covers.setListener((bookId, coverPath) => this.showCover(bookId, coverPath));
+
+      for (const book of this.books.filter(isUnreachableCover)) {
+        const coverPath = await recoverCover(book.id).catch(() => null);
+        await this.updateCover(book.id, coverPath);
       }
 
-      const queue = CoverGenerationQueueService.getInstance();
-
-      for (const book of missing) {
-        if (isNativeReaderBridgeAvailable() && (await this.generateNativeCover(book, queue))) {
-          continue;
+      for (const { id, format, file_path } of this.books.filter((book) => !book.cover_path)) {
+        // The list may have changed while the previous covers were being made.
+        const isStillMissing = this.books.some((book) => book.id === id && !book.cover_path);
+        if (isStillMissing && covers.isWorthTrying(id)) {
+          await covers.run(id, () => createBookCover({ id, format, file_path }));
         }
-
-        try {
-          const fileData = await Filesystem.readFile({
-            path: book.file_path,
-            directory: Directory.Data,
-          });
-
-          if (fileData.data) {
-            queue.enqueue(book.id, book.format, fileData.data).then((coverPath) => {
-              if (coverPath) {
-                this.updateCover(book.id, coverPath);
-              }
-            });
-          }
-        } catch {
-          try {
-            const docData = await Filesystem.readFile({
-              path: book.file_path,
-              directory: Directory.Documents,
-            });
-            if (docData.data) {
-              queue.enqueue(book.id, book.format, docData.data).then((coverPath) => {
-                if (coverPath) {
-                  this.updateCover(book.id, coverPath);
-                }
-              });
-            }
-          } catch {}
-        }
-      }
-    },
-    /** Native cover pipeline: PdfRenderer thumbnails for PDFs, binary streaming for the JS extractor otherwise. */
-    async generateNativeCover(
-      book: BookRecord,
-      queue: CoverGenerationQueueService,
-    ): Promise<boolean> {
-      try {
-        if (book.format === 'pdf') {
-          const uri = await resolveStoredBookUri(book.file_path);
-          if (uri) {
-            try {
-              const thumbnail = await NativeReaderBridge.generatePdfThumbnail({
-                uriOrPath: uri,
-                bookId: book.id,
-                maxWidth: 360,
-              });
-              await this.updateCover(book.id, toWebViewUrl(thumbnail.path));
-              return true;
-            } catch {
-              // Encrypted or malformed PDF: let the JS extractor try below.
-            }
-          }
-        }
-
-        const bytes = await loadBookBytesNative(book.file_path);
-        if (!bytes) {
-          return false;
-        }
-        queue.enqueue(book.id, book.format, bytes).then((coverPath) => {
-          if (coverPath) {
-            this.updateCover(book.id, coverPath);
-          }
-        });
-        return true;
-      } catch {
-        return false;
       }
     },
     findDuplicate(candidate: {
@@ -234,6 +173,7 @@ export const useLibraryStore = defineStore('library', {
 
       const sqlite = SqliteService.getInstance();
       await sqlite.upsertBook(book);
+      await forgetRemovedBook(book);
       const index = this.books.findIndex((b) => b.id === book.id);
       if (index !== -1) {
         this.books[index] = book;
@@ -283,6 +223,10 @@ export const useLibraryStore = defineStore('library', {
       }
       const sqlite = SqliteService.getInstance();
       await sqlite.deleteBook(id);
+      if (target) {
+        await rememberRemovedBook(target);
+      }
+      await deleteStoredCover(id);
       this.books = this.books.filter((b) => b.id !== id);
       if (this.activeBook?.id === id) {
         this.activeBook = null;
@@ -299,6 +243,19 @@ export const useLibraryStore = defineStore('library', {
         target.updated_at = Date.now();
       }
     },
+    /** Puts an opened book first in the list; its reading position stays as it is. */
+    async markOpened(bookId: string): Promise<void> {
+      const now = Date.now();
+      const target = this.books.find((b) => b.id === bookId);
+      if (target) {
+        target.last_read_at = now;
+      }
+      try {
+        await SqliteService.getInstance().updateLastReadAt(bookId, now);
+      } catch (err: unknown) {
+        console.warn('[libraryStore] Failed to save the opening time of a book:', err);
+      }
+    },
     /** Mirrors a reading position that sync already stored in SQLite into the in-memory list. */
     applyRemoteProgress(update: RemoteProgressUpdate): void {
       const target = this.books.find((b) => b.id === update.bookId);
@@ -312,11 +269,28 @@ export const useLibraryStore = defineStore('library', {
     async updateCover(bookId: string, coverPath: string | null): Promise<void> {
       const sqlite = SqliteService.getInstance();
       await sqlite.updateCoverPath(bookId, coverPath);
+      this.showCover(bookId, coverPath);
+    },
+    /** Shows a cover that is already saved in the database. */
+    showCover(bookId: string, coverPath: string | null): void {
       const target = this.books.find((b) => b.id === bookId);
       if (target) {
         target.cover_path = coverPath;
-        target.updated_at = Date.now();
       }
+    },
+    /** Saves the title and the author that were read from the book file. */
+    async updateMetadata(
+      bookId: string,
+      metadata: { title?: string; author?: string },
+    ): Promise<void> {
+      const target = this.books.find((b) => b.id === bookId);
+      if (!target) return;
+      const title = metadata.title || target.title;
+      const author = metadata.author || target.author;
+      if (title === target.title && author === target.author) return;
+      target.title = title;
+      target.author = author;
+      await SqliteService.getInstance().upsertBook({ ...target });
     },
     setActiveBook(book: BookRecord | null): void {
       this.activeBook = book;

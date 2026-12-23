@@ -87,11 +87,11 @@ export function segmentIntoSentences(text: string, lang: string = 'uk-UA'): TtsS
 
   const rawSentences: string[] = [];
 
-  if (typeof Intl !== 'undefined' && typeof (Intl as any).Segmenter === 'function') {
+  if (typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function') {
     try {
-      const segmenter = new (Intl as any).Segmenter(lang, { granularity: 'sentence' });
+      const segmenter = new Intl.Segmenter(lang, { granularity: 'sentence' });
       for (const segment of segmenter.segment(normalized)) {
-        const str = segment.segment ? segment.segment.trim() : '';
+        const str = segment.segment.trim();
         if (str.length > 0) {
           rawSentences.push(str);
         }
