@@ -1,5 +1,11 @@
-import type { LanguageModel } from 'ai';
+import { defaultSettingsMiddleware, wrapLanguageModel } from 'ai';
 import type { AiModelPreset, LlmProviderType, LlmSettingsRecord } from '../../types';
+import type { OpenAIProvider } from '@ai-sdk/openai';
+import type { LanguageModel } from 'ai';
+
+// Old names of deepseek-flash. DeepSeek is retiring them, but they may still be
+// saved in the user's settings.
+const DEEPSEEK_OLD_MODELS = ['deepseek-chat', 'deepseek-reasoner'];
 
 export const AI_PROVIDER_PRESETS: Record<LlmProviderType, AiModelPreset[]> = {
   openai: [
@@ -15,8 +21,7 @@ export const AI_PROVIDER_PRESETS: Record<LlmProviderType, AiModelPreset[]> = {
     { id: 'claude-3-5-sonnet-latest', name: 'Claude 3.5 Sonnet', provider: 'anthropic', description: 'Top-tier literary analysis' },
   ],
   custom: [
-    { id: 'deepseek-chat', name: 'DeepSeek Chat (V3)', provider: 'custom', defaultBaseUrl: 'https://api.deepseek.com/v1' },
-    { id: 'deepseek-reasoner', name: 'DeepSeek Reasoner (R1)', provider: 'custom', defaultBaseUrl: 'https://api.deepseek.com/v1' },
+    { id: 'deepseek-flash', name: 'DeepSeek Flash', provider: 'custom', defaultBaseUrl: 'https://api.deepseek.com/v1' },
     { id: 'google/gemini-2.5-flash', name: 'OpenRouter: Gemini 2.5 Flash', provider: 'custom', defaultBaseUrl: 'https://openrouter.ai/api/v1' },
     { id: 'llama-3.3-70b-versatile', name: 'Groq: Llama 3.3 70B', provider: 'custom', defaultBaseUrl: 'https://api.groq.com/openai/v1' },
     { id: 'qwen2.5:7b', name: 'Local Ollama: Qwen 2.5 7B', provider: 'custom', defaultBaseUrl: 'http://10.0.2.2:11434/v1' },
@@ -25,7 +30,7 @@ export const AI_PROVIDER_PRESETS: Record<LlmProviderType, AiModelPreset[]> = {
 };
 
 export const CUSTOM_ENDPOINT_PRESETS = [
-  { name: 'DeepSeek', url: 'https://api.deepseek.com/v1', defaultModel: 'deepseek-chat' },
+  { name: 'DeepSeek', url: 'https://api.deepseek.com/v1', defaultModel: 'deepseek-flash' },
   { name: 'OpenRouter', url: 'https://openrouter.ai/api/v1', defaultModel: 'google/gemini-2.5-flash' },
   { name: 'Groq', url: 'https://api.groq.com/openai/v1', defaultModel: 'llama-3.3-70b-versatile' },
   { name: 'Ollama (Android Emulator)', url: 'http://10.0.2.2:11434/v1', defaultModel: 'qwen2.5:7b' },
@@ -72,9 +77,29 @@ export class LlmProviderFactory {
           apiKey,
           baseURL: baseUrl || 'http://10.0.2.2:11434/v1',
         });
-        return client(settings.model_id);
+        return LlmProviderFactory.createCustomModel(client, settings);
       }
     }
+  }
+
+  /**
+   * DeepSeek models think before every answer unless told not to, and the reader
+   * waits longer for the first words. The SDK sends this option only through the
+   * chat API: in the Responses API, its default, the option is dropped.
+   */
+  private static createCustomModel(
+    client: OpenAIProvider,
+    { base_url: baseUrl, model_id: modelId }: LlmSettingsRecord,
+  ): LanguageModel {
+    if (!(baseUrl ?? '').includes('api.deepseek.com')) {
+      return client(modelId);
+    }
+    return wrapLanguageModel({
+      model: client.chat(DEEPSEEK_OLD_MODELS.includes(modelId) ? 'deepseek-flash' : modelId),
+      middleware: defaultSettingsMiddleware({
+        settings: { providerOptions: { openai: { reasoningEffort: 'none' } } },
+      }),
+    });
   }
 
   static async fetchAvailableModels(baseURL: string, apiKey: string): Promise<string[]> {
